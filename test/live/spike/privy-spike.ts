@@ -6,12 +6,14 @@
  *   pnpm spike:privy deny     requests outside the policy must be rejected by Privy (T-02-a)
  *   pnpm spike:privy guard    the policy cannot be changed without the owner key (T-02-c)
  *   pnpm spike:privy allow    sponsored mint/swap on Base Sepolia, receipt checks (U-01..U-04)
+ *   pnpm spike:privy rotate   staged signer key rotation inside the same key quorum (U-17)
+ *   pnpm spike:privy rotate-direct  one-step replacement for a suspected leak (U-17)
  *
  * Secrets go to .env.local only and are never printed. Results (ids, statuses, errors) are written
  * to test/live/spike/results/ (gitignored) and summarised on stdout.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createPrivateKey, createPublicKey, randomUUID } from 'node:crypto'
 
 import { APIError, generateP256KeyPair, PrivyClient } from '@privy-io/node'
 import {
@@ -390,12 +392,47 @@ async function analyseReceipt(hash: Hex, wallet: string, userOpHash?: string): P
   }
 }
 
+type Auth = { authorization_private_keys: string[] }
+const keyAuth = (privateKey: string): Auth => ({ authorization_private_keys: [privateKey] })
+
+/** Sends one sponsored transaction and follows it to the receipt. */
+async function sponsoredSend(name: string, tx: Record<string, unknown>, auth: Auth = signerAuth()): Promise<Result> {
+  const walletId = requireEnv('SPIKE_WALLET_ID')
+  const wallet = getAddress(requireEnv('SPIKE_WALLET_ADDRESS'))
+  try {
+    const res = await privy.wallets().ethereum().sendTransaction(walletId, {
+      caip2: CAIP2,
+      sponsor: true,
+      reference_id: `spike-${name}-${Date.now()}`.slice(0, 64),
+      params: { transaction: { chain_id: BASE_SEPOLIA_CHAIN_ID, ...tx } },
+      idempotency_key: randomUUID(),
+      authorization_context: auth,
+    })
+    const r = res as unknown as Result
+    const entry: Result = { case: name, outcome: 'submitted', response: r }
+    if (r.transaction_id) {
+      const t = await waitForHash(String(r.transaction_id))
+      entry.privyTransaction = t
+      if (t.transaction_hash) {
+        entry.chain = await analyseReceipt(t.transaction_hash as Hex, wallet, (r.user_operation_hash as string) || undefined)
+      }
+    }
+    return entry
+  } catch (err) {
+    return { case: name, outcome: classify(err), ...describeError(err) }
+  }
+}
+
+function landed(entry: Result): boolean {
+  const t = entry.privyTransaction as Result | undefined
+  const c = entry.chain as Result | undefined
+  return t?.status === 'confirmed' && c?.userOpSuccess === true && c?.targetSawWalletAsSender === true
+}
+
 async function allow(): Promise<Result> {
   const addr = addresses()
   if (!addr.deployed) throw new Error('BADGE_CONTRACT_ADDRESS and MOCK_DEX_CONTRACT_ADDRESS must be set (deploy first)')
-  const walletId = requireEnv('SPIKE_WALLET_ID')
   const wallet = getAddress(requireEnv('SPIKE_WALLET_ADDRESS'))
-  const eth = privy.wallets().ethereum()
   const swapData = encodeFunctionData({ abi: DEX_ABI, functionName: 'demoSwap', args: [10n ** 18n] })
 
   const cases: Array<[string, Record<string, unknown>]> = [
@@ -405,37 +442,218 @@ async function allow(): Promise<Result> {
   ]
 
   const results: Result[] = []
-  for (const [name, tx] of cases) {
-    const referenceId = `spike-${name}-${Date.now()}`.slice(0, 64)
-    try {
-      const res = await eth.sendTransaction(walletId, {
-        caip2: CAIP2,
-        sponsor: true,
-        reference_id: referenceId,
-        params: { transaction: { chain_id: BASE_SEPOLIA_CHAIN_ID, ...tx } },
-        idempotency_key: randomUUID(),
-        authorization_context: signerAuth(),
-      })
-      const r = res as unknown as Result
-      const entry: Result = { case: name, outcome: 'submitted', response: r }
-      if (r.transaction_id) {
-        const t = await waitForHash(String(r.transaction_id))
-        entry.privyTransaction = t
-        if (t.transaction_hash) {
-          entry.chain = await analyseReceipt(t.transaction_hash as Hex, wallet, (r.user_operation_hash as string) || undefined)
-        }
-      }
-      results.push(entry)
-    } catch (err) {
-      results.push({ case: name, outcome: classify(err), ...describeError(err) })
-    }
-  }
+  for (const [name, tx] of cases) results.push(await sponsoredSend(name, tx))
   return { wallet, results }
+}
+
+// ---------------------------------------------------------------- rotate (U-17)
+//
+// The signer key quorum id is attached to every user wallet, so a key change must keep the id and
+// swap only the public keys inside it (design §12.5).
+//   rotate         [old] -> [old, new] (signed by old) -> deploy -> [new] (signed by new)
+//   rotate-direct  [old] -> [new] in one step, signed by old (suspected leak)
+// The new private key is saved to .env.local before the quorum changes and replaces
+// PRIVY_AUTHORIZATION_PRIVATE_KEY only after it has been shown to work, so no step can strand the
+// quorum without a key we hold. A run cut short resumes from the quorum's current state.
+
+const NEXT_KEY = 'PRIVY_AUTHORIZATION_PRIVATE_KEY_NEXT'
+
+function publicKeyOf(privateKeyB64: string): string {
+  const priv = createPrivateKey({ key: Buffer.from(privateKeyB64, 'base64'), format: 'der', type: 'pkcs8' })
+  return createPublicKey(priv).export({ format: 'der', type: 'spki' }).toString('base64')
+}
+
+const normalizeKey = (k: string) => k.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')
+
+type QuorumState = 'old-only' | 'both' | 'new-only' | 'unknown'
+
+async function quorumState(oldPub: string, newPub: string | null): Promise<{ state: QuorumState; keyCount: number; threshold: number | null }> {
+  const q = await privy.keyQuorums().get(requireEnv('PRIVY_SIGNER_ID'))
+  const keys = new Set(q.authorization_keys.map((k) => normalizeKey(k.public_key)))
+  const hasOld = keys.has(oldPub)
+  const hasNew = newPub !== null && keys.has(newPub)
+  let state: QuorumState = 'unknown'
+  if (keys.size === 1 && hasOld) state = 'old-only'
+  else if (keys.size === 2 && hasOld && hasNew) state = 'both'
+  else if (keys.size === 1 && hasNew) state = 'new-only'
+  return { state, keyCount: keys.size, threshold: q.authorization_threshold }
+}
+
+async function updateQuorum(label: string, body: { public_keys?: string[]; display_name?: string; authorization_threshold?: number }, auth?: Auth): Promise<Result> {
+  try {
+    const q = await privy.keyQuorums().update(requireEnv('PRIVY_SIGNER_ID'), {
+      ...body,
+      ...(auth ? { authorization_context: auth } : {}),
+    })
+    return { case: label, outcome: 'updated', keyCount: q.authorization_keys.length, threshold: q.authorization_threshold }
+  } catch (err) {
+    return { case: label, outcome: 'rejected', ...describeError(err) }
+  }
+}
+
+/**
+ * Cheap authorization check with no chain traffic: personal_sign is outside the signer policy, so a
+ * key Privy accepts gets policy_violation and a key it does not accept gets 401/403.
+ */
+async function authProbe(label: string, privateKey: string): Promise<Result> {
+  try {
+    await privy.wallets().ethereum().signMessage(requireEnv('SPIKE_WALLET_ID'), {
+      message: 'agent-quest rotate probe',
+      authorization_context: keyAuth(privateKey),
+    })
+    return { case: label, outcome: 'SIGNED' }
+  } catch (err) {
+    const unauthorized = err instanceof APIError && (err.status === 401 || err.status === 403)
+    const outcome = isPolicyDenial(err) ? 'authorized' : unauthorized ? 'unauthorized' : 'failed_other'
+    return { case: label, outcome, ...describeError(err) }
+  }
+}
+
+async function walletSigner(): Promise<Result> {
+  const w = await privy.wallets().get(requireEnv('SPIKE_WALLET_ID'))
+  const ours = w.additional_signers?.find((s) => s.signer_id === requireEnv('PRIVY_SIGNER_ID'))
+  return { attached: Boolean(ours), override_policy_ids: ours?.override_policy_ids ?? null }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 3000))
+
+function swapTx(): Record<string, unknown> {
+  const { mockDex } = addresses()
+  return { to: mockDex, data: encodeFunctionData({ abi: DEX_ABI, functionName: 'demoSwap', args: [10n ** 18n] }), value: '0x0' }
+}
+
+async function nextKey(out: Result): Promise<string> {
+  const existing = process.env[NEXT_KEY]
+  if (existing) {
+    out.nextKey = 'resumed from .env.local'
+    return existing
+  }
+  const kp = await generateP256KeyPair()
+  upsertEnv({ [NEXT_KEY]: kp.privateKey })
+  out.nextKey = 'generated and saved to .env.local before any quorum change'
+  return kp.privateKey
+}
+
+function promote(newKey: string) {
+  upsertEnv({ PRIVY_AUTHORIZATION_PRIVATE_KEY: newKey, [NEXT_KEY]: '' })
+}
+
+async function rotate(): Promise<Result> {
+  if (!addresses().deployed) throw new Error('deploy the contracts first')
+  const out: Result = { mode: 'staged' }
+  const oldKey = requireEnv('PRIVY_AUTHORIZATION_PRIVATE_KEY')
+  const newKey = await nextKey(out)
+  const oldPub = publicKeyOf(oldKey)
+  const newPub = publicKeyOf(newKey)
+  const stranger = (await generateP256KeyPair()).privateKey
+  const signerBefore = await walletSigner()
+
+  let qs = await quorumState(oldPub, newPub)
+  out.initialQuorum = qs
+  if (qs.state === 'unknown') throw new Error('signer quorum holds neither the current nor the pending key; refusing to touch it')
+
+  // Only the quorum's own key may change it. Harmless body: display name only.
+  out.guards = [
+    await updateQuorum('app-secret-only', { display_name: 'agent-quest-signer' }),
+    await updateQuorum('stranger-key', { display_name: 'agent-quest-signer' }, keyAuth(stranger)),
+    await updateQuorum('policy-admin-key', { display_name: 'agent-quest-signer' }, adminAuth()),
+  ]
+
+  if (qs.state === 'old-only') {
+    out.before = [await authProbe('old-key', oldKey), await authProbe('stranger-key-control', stranger)]
+    out.addNew = await updateQuorum('add-new-signed-by-old', { public_keys: [oldPub, newPub], authorization_threshold: 1 }, keyAuth(oldKey))
+    await settle()
+    qs = await quorumState(oldPub, newPub)
+    out.afterAdd = qs
+  }
+
+  if (qs.state === 'both') {
+    // Overlap window: the old deployment and the new one both keep working.
+    out.overlap = {
+      probes: [await authProbe('old-key', oldKey), await authProbe('new-key', newKey), await authProbe('stranger-key-control', stranger)],
+      swapOldKey: await sponsoredSend('rotate-overlap-old-key', swapTx(), keyAuth(oldKey)),
+      swapNewKey: await sponsoredSend('rotate-overlap-new-key', swapTx(), keyAuth(newKey)),
+    }
+    out.removeOld = await updateQuorum('remove-old-signed-by-new', { public_keys: [newPub], authorization_threshold: 1 }, keyAuth(newKey))
+    await settle()
+    qs = await quorumState(oldPub, newPub)
+    out.afterRemove = qs
+  }
+
+  if (qs.state !== 'new-only') throw new Error(`quorum ended in state ${qs.state}; keys in .env.local left unchanged`)
+
+  const after = {
+    probes: [await authProbe('old-key', oldKey), await authProbe('new-key', newKey)],
+    swapNewKey: await sponsoredSend('rotate-after-new-key', swapTx(), keyAuth(newKey)),
+    swapOldKey: await sponsoredSend('rotate-after-old-key', swapTx(), keyAuth(oldKey)),
+  }
+  out.after = after
+  const signerAfter = await walletSigner()
+
+  const overlap = out.overlap as { probes: Result[]; swapOldKey: Result; swapNewKey: Result } | undefined
+  const guards = out.guards as Result[]
+  const checks = {
+    guardsRejectNonMembers: guards.every((g) => g.outcome === 'rejected'),
+    overlapBothKeysWork: overlap
+      ? overlap.probes[0].outcome === 'authorized' && overlap.probes[1].outcome === 'authorized' && landed(overlap.swapOldKey) && landed(overlap.swapNewKey)
+      : 'not observed (resumed after the overlap)',
+    controlStrangerRejected: overlap ? overlap.probes[2].outcome === 'unauthorized' : 'not observed',
+    oldKeyRejectedAfter: after.probes[0].outcome === 'unauthorized' && after.swapOldKey.outcome !== 'submitted',
+    newKeyWorksAfter: after.probes[1].outcome === 'authorized' && landed(after.swapNewKey),
+    walletSignerUnchanged: JSON.stringify(signerBefore) === JSON.stringify(signerAfter) && signerAfter.attached === true,
+  }
+  out.checks = checks
+  out.walletSigner = { before: signerBefore, after: signerAfter }
+
+  if (checks.newKeyWorksAfter) {
+    promote(newKey)
+    out.promoted = true
+  } else out.promoted = false
+  return out
+}
+
+async function rotateDirect(): Promise<Result> {
+  if (!addresses().deployed) throw new Error('deploy the contracts first')
+  if (process.env[NEXT_KEY]) throw new Error(`${NEXT_KEY} is pending; finish "rotate" first`)
+  const out: Result = { mode: 'direct' }
+  const oldKey = requireEnv('PRIVY_AUTHORIZATION_PRIVATE_KEY')
+  const newKey = await nextKey(out)
+  const oldPub = publicKeyOf(oldKey)
+  const newPub = publicKeyOf(newKey)
+  const signerBefore = await walletSigner()
+
+  out.initialQuorum = await quorumState(oldPub, newPub)
+  if ((out.initialQuorum as { state: QuorumState }).state !== 'old-only') throw new Error('expected the quorum to hold only the current key')
+
+  // The (possibly leaked) old key removes itself in the same request that adds the new one.
+  out.replace = await updateQuorum('replace-signed-by-old', { public_keys: [newPub], authorization_threshold: 1 }, keyAuth(oldKey))
+  await settle()
+  const qs = await quorumState(oldPub, newPub)
+  out.afterReplace = qs
+  if (qs.state !== 'new-only') throw new Error(`quorum ended in state ${qs.state}; keys in .env.local left unchanged`)
+
+  const after = {
+    probes: [await authProbe('old-key', oldKey), await authProbe('new-key', newKey)],
+    swapNewKey: await sponsoredSend('rotate-direct-new-key', swapTx(), keyAuth(newKey)),
+  }
+  out.after = after
+  const signerAfter = await walletSigner()
+  const checks = {
+    oldKeyRejectedAfter: after.probes[0].outcome === 'unauthorized',
+    newKeyWorksAfter: after.probes[1].outcome === 'authorized' && landed(after.swapNewKey),
+    walletSignerUnchanged: JSON.stringify(signerBefore) === JSON.stringify(signerAfter) && signerAfter.attached === true,
+  }
+  out.checks = checks
+  if (checks.newKeyWorksAfter) {
+    promote(newKey)
+    out.promoted = true
+  } else out.promoted = false
+  return out
 }
 
 // ---------------------------------------------------------------- main
 
-const steps: Record<string, () => Promise<Result>> = { setup, inspect, deny, guard, allow }
+const steps: Record<string, () => Promise<Result>> = { setup, inspect, deny, guard, allow, rotate, 'rotate-direct': rotateDirect }
 
 async function main() {
   const step = process.argv[2]
