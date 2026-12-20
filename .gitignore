@@ -48,3 +48,4 @@ next-env.d.ts
 /test/e2e/.state/
 /test-results/
 /playwright-report/
+.neon

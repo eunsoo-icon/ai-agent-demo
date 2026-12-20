@@ -18,6 +18,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@neon/config": "^1.18.1",
+    "@neon/env": "^2.1.30",
     "@privy-io/node": "^0.43.0",
     "@privy-io/react-auth": "3.54.0",
     "drizzle-orm": "^0.45.4",
