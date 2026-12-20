@@ -8,11 +8,14 @@
  *   pnpm spike:privy allow    sponsored mint/swap on Base Sepolia, receipt checks (U-01..U-04)
  *   pnpm spike:privy rotate   staged signer key rotation inside the same key quorum (U-17)
  *   pnpm spike:privy rotate-direct  one-step replacement for a suspected leak (U-17)
+ *   pnpm spike:privy idem     idempotency key and reference_id behaviour (U-06)
+ *   pnpm spike:privy idem-reject  whether a rejected request takes its reference_id (U-06)
+ *   pnpm spike:privy idem-recheck [file]  resend an earlier idem request to probe key retention (U-06)
  *
  * Secrets go to .env.local only and are never printed. Results (ids, statuses, errors) are written
  * to test/live/spike/results/ (gitignored) and summarised on stdout.
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createPrivateKey, createPublicKey, randomUUID } from 'node:crypto'
 
 import { APIError, generateP256KeyPair, PrivyClient } from '@privy-io/node'
@@ -651,9 +654,144 @@ async function rotateDirect(): Promise<Result> {
   return out
 }
 
+// ---------------------------------------------------------------- idem (U-06)
+//
+// Design §6.5 retries a stuck submission like this: look the transaction up by reference_id
+// (= participation id); if absent, resubmit with a new idempotency key and the same reference_id.
+// This step checks each assumption that plan rests on.
+
+const PRIVY_API = process.env.PRIVY_API_BASE_URL || 'https://api.privy.io'
+
+/** GET /v1/transactions?reference_id= (not in the Node SDK; app-secret Basic auth). */
+async function listByReference(referenceId: string): Promise<Result> {
+  const appId = requireEnv('PRIVY_APP_ID')
+  const basic = Buffer.from(`${appId}:${requireEnv('PRIVY_APP_SECRET')}`).toString('base64')
+  const res = await fetch(`${PRIVY_API}/v1/transactions?reference_id=${encodeURIComponent(referenceId)}`, {
+    headers: { 'privy-app-id': appId, authorization: `Basic ${basic}` },
+  })
+  const body = (await res.json().catch(() => null)) as Result | null
+  const list = (Array.isArray(body?.transactions) ? body.transactions : Array.isArray(body?.data) ? body.data : []) as Result[]
+  return {
+    httpStatus: res.status,
+    count: list.length,
+    transactions: list.map((t) => ({ id: t.id, status: t.status, reference_id: t.reference_id, transaction_hash: t.transaction_hash })),
+    ...(res.ok ? {} : { body }),
+  }
+}
+
+function swapAmountTx(amountWhole: bigint): Record<string, unknown> {
+  const { mockDex } = addresses()
+  return { to: mockDex, data: encodeFunctionData({ abi: DEX_ABI, functionName: 'demoSwap', args: [amountWhole * 10n ** 18n] }), value: '0x0' }
+}
+
+async function rawSend(tx: Record<string, unknown>, idempotencyKey: string, referenceId: string): Promise<Result> {
+  const t0 = Date.now()
+  try {
+    const res = (await privy.wallets().ethereum().sendTransaction(requireEnv('SPIKE_WALLET_ID'), {
+      caip2: CAIP2,
+      sponsor: true,
+      reference_id: referenceId,
+      params: { transaction: { chain_id: BASE_SEPOLIA_CHAIN_ID, ...tx } },
+      idempotency_key: idempotencyKey,
+      authorization_context: signerAuth(),
+    })) as unknown as Result
+    return { outcome: 'accepted', ms: Date.now() - t0, transaction_id: res.transaction_id, response: res }
+  } catch (err) {
+    return { outcome: classify(err), ms: Date.now() - t0, ...describeError(err) }
+  }
+}
+
+async function idem(): Promise<Result> {
+  if (!addresses().deployed) throw new Error('deploy the contracts first')
+  const run = Date.now().toString(36)
+  const key1 = randomUUID()
+  const ref1 = `spike-idem-${run}`
+  const out: Result = { key1, ref1, body1: 'demoSwap(1e18)' }
+
+  out.lookupUnknownReference = await listByReference(`spike-idem-absent-${run}`)
+
+  const first = await rawSend(swapAmountTx(1n), key1, ref1)
+  out.first = first
+  // How soon a crashed caller could find the submission again.
+  out.lookupRightAfterFirst = await listByReference(ref1)
+
+  out.sameKeySameBody = await rawSend(swapAmountTx(1n), key1, ref1)
+  out.sameKeyDifferentBody = await rawSend(swapAmountTx(2n), key1, ref1)
+  out.newKeySameReference = await rawSend(swapAmountTx(1n), randomUUID(), ref1)
+
+  if (first.transaction_id) out.firstFinal = await waitForHash(String(first.transaction_id))
+  const second = out.newKeySameReference as Result
+  if (second.transaction_id && second.transaction_id !== first.transaction_id) {
+    out.newKeySameReferenceFinal = await waitForHash(String(second.transaction_id))
+  }
+  out.lookupAfterAll = await listByReference(ref1)
+
+  const id1 = first.transaction_id
+  const same = out.sameKeySameBody as Result
+  const diff = out.sameKeyDifferentBody as Result
+  const after = out.lookupAfterAll as Result
+  out.checks = {
+    unknownReferenceIsEmpty: (out.lookupUnknownReference as Result).httpStatus === 200 && (out.lookupUnknownReference as Result).count === 0,
+    referenceLookupFindsFirstImmediately: ((out.lookupRightAfterFirst as Result).transactions as Result[]).some((t) => t.id === id1),
+    sameKeySameBodyReplaysSameTransaction: same.outcome === 'accepted' && same.transaction_id === id1,
+    sameKeyDifferentBody: diff.outcome === 'accepted' ? (diff.transaction_id === id1 ? 'replayed first response (body ignored)' : 'NEW transaction') : `rejected ${String(diff.status)}`,
+    newKeySameReference: second.outcome === 'accepted' ? (second.transaction_id === id1 ? 'returned first transaction' : 'NEW transaction (reference_id not unique)') : `rejected ${String(second.status)}`,
+    transactionsUnderReference: after.count,
+  }
+  return out
+}
+
+/** Does a request Privy rejects still take its reference_id? */
+async function idemReject(): Promise<Result> {
+  if (!addresses().deployed) throw new Error('deploy the contracts first')
+  const { badge } = addresses()
+  const run = Date.now().toString(36)
+  const cases: Array<[string, Record<string, unknown>]> = [
+    // Simulates fine, so the policy decides (calldata length rule).
+    ['policy-violation', { to: badge, data: encodeFunctionData({ abi: BADGE_ABI, functionName: 'setApprovalForAll', args: [OTHER_ADDRESS, true] }), value: '0x0' }],
+    // Reverts in simulation before the policy runs.
+    ['simulation-revert', swapAmountTx(101n)],
+  ]
+  const results: Result[] = []
+  for (const [name, badTx] of cases) {
+    const ref = `spike-idem-${name}-${run}`
+    const rejected = await rawSend(badTx, randomUUID(), ref)
+    const lookup = await listByReference(ref)
+    const reuse = await rawSend(swapAmountTx(1n), randomUUID(), ref)
+    if (reuse.transaction_id) reuse.final = await waitForHash(String(reuse.transaction_id))
+    results.push({
+      case: name,
+      ref,
+      rejected,
+      lookupAfterReject: lookup,
+      validRequestSameReference: reuse,
+      referenceConsumedByRejection: reuse.outcome !== 'accepted',
+    })
+  }
+  return { results }
+}
+
+/** Re-send the first request of an earlier `idem` run with its idempotency key, to see whether Privy still remembers it. */
+async function idemRecheck(): Promise<Result> {
+  const dir = 'test/live/spike/results'
+  const file = process.argv[3] ?? readdirSync(dir).filter((f) => f.startsWith('idem-2')).sort().map((f) => `${dir}/${f}`).pop()
+  if (!file) throw new Error('no idem result to recheck')
+  const prior = JSON.parse(readFileSync(file, 'utf8')) as { key1: string; ref1: string; first: Result }
+  const ageMinutes = Math.round((Date.now() - statSync(file).mtimeMs) / 60000)
+  const again = await rawSend(swapAmountTx(1n), prior.key1, prior.ref1)
+  return {
+    priorFile: file,
+    ageMinutes,
+    priorTransactionId: prior.first.transaction_id,
+    again,
+    keyStillRetained: again.outcome === 'accepted' && again.transaction_id === prior.first.transaction_id,
+    lookup: await listByReference(prior.ref1),
+  }
+}
+
 // ---------------------------------------------------------------- main
 
-const steps: Record<string, () => Promise<Result>> = { setup, inspect, deny, guard, allow, rotate, 'rotate-direct': rotateDirect }
+const steps: Record<string, () => Promise<Result>> = { setup, inspect, deny, guard, allow, rotate, 'rotate-direct': rotateDirect, idem, 'idem-reject': idemReject, 'idem-recheck': idemRecheck }
 
 async function main() {
   const step = process.argv[2]

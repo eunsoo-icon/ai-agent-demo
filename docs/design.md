@@ -829,7 +829,7 @@ stateDiagram-v2
 | `confirmed` | `confirmed` | 체인에서 확인됐고 포인트가 지급됐다 (확정과 지급은 한 트랜잭션) |
 | `failed` | `failed` | 실행되지 않았거나 실패했다. `failure.retryable` 로 재시도 가능 여부를 준다 |
 
-- 내부 필드 `submit_started_at` 은 Privy 호출 중 함수가 죽은 경우를 가린다. `requested` 인데 이 값이 2분 넘게 지났으면, 다시 제출하기 전에 Privy 에서 `reference_id = participation.id` 로 거래를 찾는다. 찾으면 `submitted` 로 옮기고, 없으면 새 idempotency key 로 다시 제출한다.
+- 내부 필드 `submit_started_at` 은 Privy 호출 중 함수가 죽은 경우를 가린다. `requested` 인데 이 값이 2분 넘게 지났으면, 다시 제출하기 전에 현재 시도의 `reference_id`(§6.4)로 Privy 거래를 찾는다 (`GET /v1/transactions?reference_id=`, Node SDK 에 없어 fetch 로 부른다). 찾으면 `submitted` 로 옮기고, 없으면 **같은 키와 같은 reference_id 로** 다시 제출한다. Privy 가 먼저 요청을 받았다면 같은 거래가 재생되거나 reference 중복 400 이 오므로 두 번 실행되지 않는다.
 - 실패 사유 코드: `policy_denied`(재시도 불가), `simulation_failed`, `reverted`, `provider_error`, `expired`, `attempts_exhausted`. 메시지는 영어로 준다.
 - 실패 시 보상 예약을 해제한다 (`reward_reserved_points -= reward`, 상태 전이 UPDATE 의 WHERE 조건으로 1회만).
 
@@ -840,7 +840,7 @@ stateDiagram-v2
 | API | `participations(subject_id, quest_id)` UNIQUE (signup, onchain 퀘스트). 같은 요청을 다시 보내면 새로 만들지 않고 기존 참여를 돌려준다. `confirmed` 면 그대로 200 (UC-02 예외 "이미 완료한 퀘스트") |
 | 동시 요청 | `INSERT … ON CONFLICT DO NOTHING RETURNING` 후 없으면 `SELECT … FOR UPDATE` 로 기존 행을 잠그고 상태에 따라 처리 |
 | Idempotency-Key 헤더 | 받되 저장하지 않는다. 연산의 자연 키가 `(계정, 퀘스트)` 라서 키 없이도 재시도가 안전하다. OpenAPI 에 그렇게 적는다 |
-| Privy 호출 | `privy-idempotency-key = {participation.id}:{attempt}`, `reference_id = participation.id`. Privy 는 4xx/5xx 응답도 같은 키로 재생하므로 서버 오류 뒤에는 attempt 를 올린 새 키를 쓰되, 그 전에 reference_id 로 기존 거래를 먼저 찾는다 (Privy "Idempotency on errors" 경고) |
+| Privy 호출 | `privy-idempotency-key` 와 `reference_id` 를 같은 값 `{participation.id}:{attempt}` 로 쓴다 (최대 38자, 한도 64). P1 실측(U-06): Privy 는 `reference_id` 를 앱 안에서 고유하게 강제한다. 새 키로 같은 값을 보내면 `400 invalid_data` "A transaction with this reference_id already exists for this app" 이다. 그래서 시도마다 값이 달라야 하고, 반대로 이 값이 키 보관 기간과 상관없이 시도당 한 번 실행을 보장한다. 응답별 처리: (1) 접수 → `submitted`. (2) reference 중복 400 → 이미 접수된 것이므로 reference 로 조회해 `submitted`. (3) 같은 키에 다른 본문 400 → 템플릿이 결정적이라 생길 수 없으므로 버그로 보고 `failed(provider_error)` 와 error 로그. (4) 정책 위반·시뮬레이션 revert 400 → `failed`(`policy_denied` / `simulation_failed`). 거부된 요청은 reference 를 차지하지 않는다(P1 확인). (5) 5xx·타임아웃 → Privy 가 같은 키로 5xx 를 재생하므로(Privy "Idempotency on errors") reference 로 조회해 있으면 `submitted`, 없으면 attempt 를 올려 새 값으로 다시 제출 |
 | 체인 | Badge 는 주소당 1개. 중복 제출돼도 배지는 하나다 |
 | 원장 | `points_ledger(source_type, source_id)` UNIQUE. 확정 처리가 두 번 돌아도 보상은 한 번 |
 | 상태 전이 | `UPDATE … SET status='confirmed' WHERE id=$1 AND status='submitted'` 처럼 이전 상태를 조건으로 건다 |
@@ -850,7 +850,7 @@ stateDiagram-v2
 상주 프로세스 없이 네 경로가 같은 멱등 함수 `reconcileParticipation(id)` 를 부른다.
 
 1. **제출 직후**: 참여 요청 처리 안에서 최대 15초 동안 2초 간격으로 확인한다. Base Sepolia 의 블록 간격이 짧아 대부분 여기서 끝난다. 끝나지 않으면 `202` 와 `poll_after_seconds: 5` 를 돌려준다.
-2. **Privy 웹훅**: `transaction.confirmed`, `transaction.failed`, `transaction.execution_reverted` 를 `/api/webhooks/privy` 로 받는다 (Privy API 문서의 웹훅 목록). svix 서명을 검증하고 `event_id` 로 중복을 거른 뒤 `reference_id` 로 참여를 찾아 reconcile 한다. 웹훅 본문은 신호로만 쓰고, 판정은 다시 조회한 데이터로 한다.
+2. **Privy 웹훅**: `transaction.confirmed`, `transaction.failed`, `transaction.execution_reverted` 를 `/api/webhooks/privy` 로 받는다 (Privy API 문서의 웹훅 목록). svix 서명을 검증하고 `event_id` 로 중복을 거른 뒤 `reference_id` 의 `:` 앞부분(participation id)으로 참여를 찾아 reconcile 한다. 뒷부분 attempt 가 현재 attempt 와 다르면 지난 시도의 이벤트이므로 무시한다. 웹훅 본문은 신호로만 쓰고, 판정은 다시 조회한 데이터로 한다.
 3. **조회 시 지연 확인**: `GET /participations/{id}`, `GET /me/participations`, 웹 내 정보 화면이 `submitted` 상태이고 마지막 확인 후 5초가 지났으면 응답 전에 reconcile 을 한 번 돈다.
 4. **하루 1회 cron**: Vercel Cron (`0 3 * * *` UTC) 이 `/api/cron/reconcile` 을 부른다. `submitted`, 오래된 `requested`, 만료 정리(리플레이·한도 카운터·토큰·세션), Privy 사용자 삭제 큐를 처리한다. 맨 처음 signer quorum 감시를 돌린다(§12.5). 인증은 `Authorization: Bearer ${CRON_SECRET}`. 원하면 GitHub Actions 스케줄로 10분마다 같은 엔드포인트를 부를 수 있다 (선택, 무료).
 
@@ -1274,7 +1274,7 @@ ERD 에 없는 보조 테이블: `withdrawn_identities`(다른 테이블과 의�
 
 | 컬럼 | 타입 | 제약 | 설명 |
 |---|---|---|---|
-| id | uuid | PK | Privy `reference_id` 로도 쓴다 |
+| id | uuid | PK | Privy `reference_id` 는 `{id}:{attempt}` (§6.4) |
 | subject_id | uuid | FK subjects, NN | |
 | account_id | uuid | FK accounts ON DELETE SET NULL | 탈퇴 시 NULL |
 | quest_id | text | FK quests, NN | |
@@ -1825,6 +1825,7 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | Privy 검증 `pnpm spike:privy setup·inspect·deny·guard` | 완료. U-08 확인, U-02 일부 확인(§5.3 value 조건 무효), T-02-a 원형, T-02-b(원격 정책 = 설정), T-02-c(앱 시크릿·signer 키로 정책 수정 불가, owner 키만 가능) 확인. 실제 컨트랙트가 있으면 Privy 는 정책보다 시뮬레이션을 먼저 돌려 revert 하는 요청(`transferFrom`, 상한 초과 swap, DEX 주소로 mint)을 정책 판단 전에 막는다. 정책의 함수 고정은 시뮬레이션이 성공하는 `setApprovalForAll` 거부로 따로 확인했다 |
 | Privy 검증 `allow` (대납 실행, receipt, U-01·U-03·U-04) | 완료. 대납 mint 1건, swap 2건 확정. U-01·U-03·U-04 확인, U-02 나머지 확인(value 생략 허용, 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용). 가스 비용 측정 방식 변경(§6.6) |
 | key quorum 교체 `pnpm spike:privy rotate·rotate-direct` (U-17) | 완료. 평시 교체(겹침 구간 무중단)와 즉시 교체 모두 확인, 지갑 signer 재등록 불필요. quorum 탈취 위험 발견, cron 감시로 대응 결정(§12.5, Q-13). 앱 시크릿 재발급 동작은 운영자 확인 대기 |
+| 재전송 키·reference_id `pnpm spike:privy idem·idem-reject` (U-06) | 완료. `reference_id` 가 앱 안에서 고유해 재시도 규칙을 바꿨다(§6.4, §6.3) |
 | 웹훅(U-07) | 대기. 공개 URL 이 필요해 P6 로 미룰 수 있다 |
 
 로컬 실행 메모: 이 개발 머신은 WARP 가 TLS 를 재서명하므로 Node 에서 Privy·RPC 를 부를 때 `NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem"` 가 필요하다. 설정하지 않으면 SDK 는 "Connection error." 만 낸다.
@@ -1887,7 +1888,7 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | U-03 | 7702 스폰서 실행에서 대상 컨트랙트의 `msg.sender` 가 사용자 EOA 인지 | P1 | **확인 (2026-12-20)**: 사용자 EOA 다 (`BadgeMinted.to`, `Swap.user` = 지갑 주소) |
 | U-04 | tx 해시를 얻는 시점, 번들 receipt 안의 `UserOperationEvent`, EntryPoint 버전·주소 | P1 | **확인 (2026-12-20)**: 제출 응답의 `hash` 는 빈 문자열이고 `transaction_id`·`user_operation_hash` 가 온다. `transactions().get` 이 수 초 안에 `confirmed` 와 `transaction_hash` 를 준다. EntryPoint v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032`. `paymaster` 는 0 주소, `actualGasCost` 는 0 이라 가스 비용은 `actualGasUsed × effectiveGasPrice` 로 잰다 (§6.6) |
 | U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인 | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
-| U-06 | Privy idempotency key 보관 기간 | P1 | reference_id 조회를 재시도 전 필수 단계로 두고 있어 영향 작다 |
+| U-06 | Privy idempotency key 보관 기간 | P1 | **확인 (2026-12-20)**: 보관 기간은 문서에 없고, 1분 뒤 같은 키 재전송은 같은 거래를 재생했다(거래 확정 후에도). 대신 `reference_id` 가 앱 안에서 고유하게 강제돼서 보관 기간과 상관없이 시도당 한 번 실행이 보장된다. 같은 키에 다른 본문은 400, 거부된 요청은 reference 를 차지하지 않는다, `GET /v1/transactions?reference_id=` 는 제출 직후부터 조회된다. 이에 따라 `reference_id = {participation.id}:{attempt}` 로 바꿨다 (§6.4). 장기 보관 여부는 `pnpm spike:privy idem-recheck` 로 하루 뒤 다시 볼 수 있다(참고용) |
 | U-07 | 무료 단계 웹훅 제공과 svix 헤더 형식 | P1 | 웹훅 없이 대기·지연 확인·cron 세 경로로 운영하고 GitHub Actions 10분 스케줄을 기본으로 켠다 |
 | U-08 | 지갑 조회 응답에서 signer 별 정책 ID 필드 이름 | P1 | **확인 (2026-12-20)**: `additional_signers[].override_policy_ids` (지갑 기본 정책은 `policy_ids`) |
 | U-09 | Privy 신원 토큰의 `linked_accounts` 에 Google 이메일·subject 가 들어 있는지 | P3 | 서버에서 Privy 사용자 API 로 조회 |
