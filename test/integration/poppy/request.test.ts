@@ -6,10 +6,11 @@ import { LIMITS } from '../../../config/limits'
 import { poppyClients, poppySessions, rateLimitCounters } from '@/server/db/schema'
 import { ApiError } from '@/server/http/errors'
 import { AgentKeyResolver } from '@/server/poppy/agentKeys'
-import { verifyPoppyRequest, type PoppyDeps } from '@/server/poppy/request'
+import { ipKey, verifyPoppyRequest, type PoppyDeps } from '@/server/poppy/request'
 import { DelegationCache } from '@/server/poppy/session'
 
 import { FakeAgent } from '../../fake-agent/agent'
+import { createTestAccount } from '../../helpers/accounts'
 import { createTestDb, type TestDb } from '../../helpers/db'
 
 // verifyPoppyRequest against Postgres (design §3.2 steps 1-10, §11.2, §11.3).
@@ -93,7 +94,8 @@ describe('credentials', () => {
   })
 
   it('accepts the same token under the Bearer scheme', async () => {
-    const deps = { ...instance(), tokens: { lookup: async () => ({ clientId: agent.clientId, accountId: 'a', scopes: [] }) } }
+    const account = await createTestAccount(t.db, 'bearer')
+    const deps = { ...instance(), tokens: { lookup: async () => ({ clientId: agent.clientId, accountId: account.id, scopes: [] }) } }
     const v = await verifyPoppyRequest(await signed({ accessToken: 'tok' }), deps, { requireSession: true })
     expect(v?.token?.clientId).toBe(agent.clientId)
   })
@@ -110,7 +112,8 @@ describe('credentials', () => {
   })
 
   it('accepts a token issued to the same client', async () => {
-    const info = { clientId: agent.clientId, accountId: 'acc-1', scopes: ['quests:read'] }
+    const account = await createTestAccount(t.db, 'same-client')
+    const info = { clientId: agent.clientId, accountId: account.id, scopes: ['quests:read'] }
     const deps = { ...instance(), tokens: { lookup: async () => info } }
     const v = await verifyPoppyRequest(await signed({ accessToken: 'tok' }), deps, { requireSession: true })
     expect(v?.token).toEqual(info)
@@ -196,13 +199,20 @@ describe('rate limits (T-04-a, T-04-b)', () => {
 
   it('limits unverified requests per network address', async () => {
     const l = LIMITS.unverifiedPerIp
-    await seed(l.name, '203.0.113.9', l.limit, l.windowSec)
+    await seed(l.name, ipKey('203.0.113.9'), l.limit, l.windowSec)
     const req = new Request(URL_, { headers: { 'x-forwarded-for': '203.0.113.9, 10.0.0.1' } })
     const e = await rateLimited(verifyPoppyRequest(req, instance(), { requireSession: false }))
     expect(e.options.headers?.['RateLimit-Policy']).toBe(`"ip";q=${l.limit};w=${l.windowSec}`)
     // Another address is unaffected.
     const other = new Request(URL_, { headers: { 'x-forwarded-for': '198.51.100.7' } })
     expect(await verifyPoppyRequest(other, instance(), { requireSession: false })).toBeNull()
+  })
+
+  it('does not store raw network addresses in counter keys (design §12.1)', async () => {
+    await verifyPoppyRequest(new Request(URL_, { headers: { 'x-forwarded-for': '192.0.2.44' } }), instance(), { requireSession: false })
+    const rows = await t.db.select().from(rateLimitCounters)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].key).not.toContain('192.0.2.44')
   })
 
   it('limits verified requests per agent', async () => {
@@ -255,7 +265,7 @@ describe('rate limits (T-04-a, T-04-b)', () => {
 
   it('opens a new window when the old one ends', async () => {
     const l = LIMITS.unverifiedPerIp
-    await seed(l.name, 'unknown', l.limit, l.windowSec)
+    await seed(l.name, ipKey('unknown'), l.limit, l.windowSec)
     await rateLimited(verifyPoppyRequest(new Request(URL_), instance(), { requireSession: false }))
     now += l.windowSec
     expect(await verifyPoppyRequest(new Request(URL_), instance(), { requireSession: false })).toBeNull()

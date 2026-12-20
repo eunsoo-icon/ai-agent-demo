@@ -44,8 +44,6 @@ describe('fake agent, signed out', () => {
   it('discovers the service, reads the OpenAPI document and lists quests', async () => {
     const d = await discover(app.fetch, ORIGIN)
     expect(d.companyId).toBe(ORIGIN)
-    // Signed-out publication: no auth block until P3 (design §3.1).
-    expect(d.document.auth).toBeUndefined()
 
     const spec = (await (await app.fetch(new Request(d.openapiUrl))).json()) as { servers: Array<{ url: string }>; paths: Record<string, unknown> }
     const base = spec.servers[0].url
@@ -94,17 +92,32 @@ describe('fake agent, signed out', () => {
 })
 
 describe('discovery document', () => {
-  it('names the serving host as organization.domain and has no auth block yet', async () => {
+  it('names the serving host as organization.domain and publishes the auth block (design §3.1)', async () => {
     const res = await app.fetch(new Request(`${ORIGIN}/.well-known/poppy.json`))
     expect(res.headers.get('cache-control')).toBe('public, max-age=300')
+    const hint = (changes: string, personal_data: boolean) => ({ changes, personal_data })
     expect(await res.json()).toEqual({
       protocol_version: '1.0',
       organization: { name: 'agent-quest', domain: 'quest.example' },
+      auth: {
+        scopes: {
+          'quests:read': expect.stringMatching(/^See your quest progress/),
+          'quests:execute': expect.stringMatching(/cannot be undone\.$/),
+          'profile:read': expect.stringMatching(/^See your wallet address/),
+          'profile:write': expect.stringMatching(/^Apply a friend's referral code/),
+        },
+        scope_hints: {
+          'quests:read': hint('none', false),
+          'quests:execute': hint('irreversible', false),
+          'profile:read': hint('none', true),
+          'profile:write': hint('irreversible', false),
+        },
+      },
       apis: [
         {
           type: 'openapi',
           url: 'https://quest.example/api/v1/openapi.json',
-          description: 'Testnet quests: list quests and see their point rewards. Points have no cash value.',
+          description: 'Testnet quests: list quests, sign in, and see your wallet and points. Points have no cash value.',
         },
       ],
     })
@@ -125,7 +138,29 @@ describe('discovery document', () => {
     }
   })
 
-  it('does not publish protected resource metadata before sign-in exists (spec §3.2)', async () => {
-    expect((await app.fetch(new Request(`${ORIGIN}/.well-known/oauth-protected-resource`))).status).toBe(404)
+  it('publishes protected resource and authorization server metadata together (spec §3.2)', async () => {
+    const pr = await app.fetch(new Request(`${ORIGIN}/.well-known/oauth-protected-resource`))
+    expect(pr.status).toBe(200)
+    expect(await pr.json()).toEqual({
+      resource: ORIGIN,
+      authorization_servers: [ORIGIN],
+      scopes_supported: ['quests:read', 'quests:execute', 'profile:read', 'profile:write'],
+      bearer_methods_supported: ['header'],
+    })
+    const as = (await (await app.fetch(new Request(`${ORIGIN}/.well-known/oauth-authorization-server`))).json()) as Record<string, unknown>
+    expect(as.issuer).toBe(ORIGIN)
+    expect(as.protected_resources).toEqual([ORIGIN])
+    expect(as.authorization_response_iss_parameter_supported).toBe(true)
+    expect(as.token_endpoint_auth_signing_alg_values_supported).toEqual(['ES256', 'PS384'])
+    // We offer neither, so they must not be advertised (spec §4.2, §4.5).
+    expect(as).not.toHaveProperty('dpop_signing_alg_values_supported')
+    expect(as).not.toHaveProperty('pushed_authorization_request_endpoint')
+  })
+
+  it('serves the metadata documents only on the public host', async () => {
+    for (const path of ['oauth-protected-resource', 'oauth-authorization-server']) {
+      const res = await app.fetch(new Request(`${ORIGIN}/.well-known/${path}`, { headers: { host: 'preview.vercel.app' } }))
+      expect(res.status).toBe(404)
+    }
   })
 })

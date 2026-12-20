@@ -1,0 +1,92 @@
+import 'server-only'
+
+import { createHash } from 'node:crypto'
+
+import type { PrivyClient } from '@privy-io/node'
+
+import { ApiError } from '@/server/http/errors'
+
+// Who is signing in on the web (design §4.1, §4.2). Privy in production; a fake for tests and local
+// end-to-end runs (AUTH_PROVIDER=fake, refused in production by env.ts).
+
+export interface Identity {
+  privyUserId: string
+  /** Google account subject. Used only to compute the rejoin HMAC (design §4.5); never stored. */
+  googleSubject: string
+  /** Shown on the consent and settings pages only; never stored (design K-10). */
+  email: string
+}
+
+export interface IdentityProvider {
+  /** Verifies a login token from the browser (Privy identity token). */
+  verifyLoginToken(token: string): Promise<Identity>
+  /** Current identity of a known user, read from the provider at sign-up time. */
+  getIdentity(privyUserId: string): Promise<Identity>
+}
+
+function rejected(message: string): never {
+  throw new ApiError('invalid_request', message)
+}
+
+type PrivyUser = Awaited<ReturnType<ReturnType<PrivyClient['users']>['_get']>>
+
+/** Google is the only login method (C-02). A user without a Google account is refused. */
+export function identityFromPrivyUser(user: PrivyUser): Identity {
+  const google = user.linked_accounts.find((a) => a.type === 'google_oauth')
+  if (!google || google.type !== 'google_oauth') rejected('sign in with Google')
+  return { privyUserId: user.id, googleSubject: google.subject, email: google.email }
+}
+
+export class PrivyIdentityProvider implements IdentityProvider {
+  constructor(private readonly privy: PrivyClient) {}
+
+  async verifyLoginToken(token: string): Promise<Identity> {
+    let user: PrivyUser
+    try {
+      // Checks ES256 signature, iss=privy.io, aud=app id and expiry (design §4.2).
+      user = await this.privy.utils().auth().verifyIdentityToken(token)
+    } catch {
+      rejected('sign-in token is invalid or expired')
+    }
+    return identityFromPrivyUser(user)
+  }
+
+  async getIdentity(privyUserId: string): Promise<Identity> {
+    let user: PrivyUser
+    try {
+      user = await this.privy.users()._get(privyUserId)
+    } catch {
+      throw new ApiError('temporarily_unavailable', 'could not reach the sign-in provider', { retryAfterSec: 10 })
+    }
+    return identityFromPrivyUser(user)
+  }
+}
+
+export const FAKE_LOGIN_PREFIX = 'fake-login:'
+
+/**
+ * Test sign-in: the token is `fake-login:<name>`, name = [a-z0-9-]{1,32}. Each name is one stable
+ * Google identity, so the same name signs in to the same account.
+ */
+export class FakeIdentityProvider implements IdentityProvider {
+  static identityFor(name: string): Identity {
+    const digest = createHash('sha256').update(name).digest('hex')
+    return {
+      privyUserId: `did:privy:fake-${name}`,
+      googleSubject: `fake-google-${digest.slice(0, 20)}`,
+      email: `${name}@example.test`,
+    }
+  }
+
+  async verifyLoginToken(token: string): Promise<Identity> {
+    const m = /^fake-login:([a-z0-9-]{1,32})$/.exec(token)
+    if (!m) rejected('sign-in token is invalid or expired')
+    return FakeIdentityProvider.identityFor(m[1])
+  }
+
+  async getIdentity(privyUserId: string): Promise<Identity> {
+    const m = /^did:privy:fake-([a-z0-9-]{1,32})$/.exec(privyUserId)
+    if (!m) rejected('unknown test user')
+    return FakeIdentityProvider.identityFor(m[1])
+  }
+}

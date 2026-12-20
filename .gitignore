@@ -43,3 +43,8 @@ next-env.d.ts
 
 # live spike output (ids and statuses, regenerated per run)
 /test/live/spike/results/
+
+# level 2 test state
+/test/e2e/.state/
+/test-results/
+/playwright-report/

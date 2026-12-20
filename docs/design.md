@@ -319,7 +319,7 @@ agent-quest/
 - `auth.issuer` 는 생략한다. 인가 서버가 하나이므로 선택 사항이다 (규격 §3.1).
 - `agent`(대화)와 `web.browser_session_endpoint`(브라우저 결합)는 MVP 에서 제공하지 않는다. 브라우저 에이전트는 일반 방문자로 웹을 쓴다 (규격 §3.1 `web` 설명, §8.5).
 - `extensions` 는 비워 둔다 (§3.8).
-- 단계별 게시: P2 까지는 `auth` 블록 없이 signed-out 전용으로 게시하고 `/.well-known/oauth-protected-resource` 는 404 를 돌려준다 (규격 §3.2 첫 항목). P3 에서 인가 서버와 함께 `auth` 블록과 두 메타데이터를 한 번에 게시한다 (가이드: "publish protected resource and authorization server metadata together").
+- 단계별 게시: P2 까지는 `auth` 블록 없이 signed-out 전용으로 게시하고 `/.well-known/oauth-protected-resource` 는 404 를 돌려준다 (규격 §3.2 첫 항목). P3 에서 인가 서버와 함께 `auth` 블록과 두 메타데이터를 한 번에 게시한다 (가이드: "publish protected resource and authorization server metadata together"). **P3 에서 게시했다 (2026-12-20).** 두 메타데이터 문서도 poppy.json 과 같이 `PUBLIC_ORIGIN` 호스트에서만 응답하고 다른 호스트(프리뷰 배포)에는 404 를 준다. protected resource 문서에는 `bearer_methods_supported: ["header"]` 를 더했다. `apis[].description` 은 단계마다 제공하는 기능에 맞춰 바꾼다 (P3: "list quests, sign in, and see your wallet and points").
 
 **`GET /.well-known/oauth-protected-resource`** (RFC 9728, 규격 §3.2)
 
@@ -392,7 +392,7 @@ Direct Sign-In 만 제공한다 (규격 §4.2). 이전 초안 §4.3 을 재료�
   - `iat`, `exp`, `jti` 필수. `exp - iat > 300초` 이면 거부할 수 있고(MAY) 우리는 거부한다. 300초 이하는 거부하지 않는다 (MUST NOT).
   - `jti` 재사용은 `poppy_replay` (scope=`assertion`) 로 막는다 (가이드 권고).
   - 실패 시 `invalid_client` (HTTP 401).
-- 차단된 client_id: 인가 엔드포인트와 토큰 엔드포인트에서 `unauthorized_client`, 리소스에서 `invalid_session` (규격 §4.1).
+- 차단된 client_id: 토큰·폐기 엔드포인트에서 `invalid_client`(401), 인가 엔드포인트에서는 리다이렉트 없이 403 오류 페이지, 리소스에서 `invalid_session` (규격 §4.1 "If the Company refuses the agent, its authorization server answers with `invalid_client`"). `unauthorized_client` 는 규격상 sign-in 거부에만 쓰는 코드라 쓰지 않는다. (P3 구현 때 원문 대조로 v1.1 의 `unauthorized_client` 를 고쳤다.)
 
 #### 3.3.2 인가 요청 `GET /oauth/authorize`
 
@@ -404,10 +404,10 @@ Direct Sign-In 만 제공한다 (규격 §4.2). 이전 초안 §4.3 을 재료�
 2. 그 외 오류는 `redirect_uri` 로 `error`, `state`, `iss` 를 붙여 돌려보낸다. `code_challenge_method=plain` 또는 누락은 `invalid_request`, scope 누락·미지원 scope 는 `invalid_scope` (규격 §4.7).
 3. 검증된 요청을 `oauth_authorization_requests` 에 저장(10분 유효)하고 `/{lang}/oauth/consent?request={id}` 로 보낸다. 이후 화면은 이 id 만 들고 다니므로 브라우저에서 파라미터를 바꿀 수 없다.
 4. 동의 화면(§8.4)에서 웹 세션이 없으면 Privy Google 로그인을 먼저 한다. 계정이 없으면 이 화면 안에서 가입 단계를 진행한다 (§4.1).
-5. 사용자가 승인하면(요청 scope 의 부분집합, 1개 이상) 하나의 DB 트랜잭션에서
-   - 계정이 없으면 계정을 만들고 가입 퀘스트를 처리한다 (§4.1),
-   - `oauth_grants` 에 새 grant(이번 sign-in 의 토큰 계열)를 만든다,
-   - 인가 코드(무작위 32바이트, 60초, 1회용, 해시 저장)를 발급한다.
+5. 사용자가 승인하면(요청 scope 의 부분집합, 1개 이상)
+   - 계정이 없으면 지갑·signer 확인(§5.4)과 신규 계정 한도(§11.2)를 거쳐 계정을 만들고 가입 퀘스트를 처리한다 (§4.1, 계정 생성 트랜잭션),
+   - 이어서 하나의 DB 트랜잭션에서 인가 요청을 소비(조건부 UPDATE)하고, `oauth_grants` 에 새 grant(이번 sign-in 의 토큰 계열)를 만들고, 인가 코드(무작위 32바이트, 60초, 1회용, 해시 저장)를 발급하고, 감사 로그 `agent.connected` 를 남긴다.
+   - 계정 생성과 grant 발급을 한 트랜잭션으로 묶지 않은 이유: 계정 생성은 같은 Privy 사용자에 대해 멱등이라, grant 단계가 실패해도 다시 승인하면 같은 계정으로 이어진다. 지갑이 준비되지 않으면(`wallet_not_ready`) 인가 요청을 소비하지 않으므로 사용자가 같은 화면에서 다시 시도할 수 있다.
    그리고 `redirect_uri?code=…&state=…&iss=https%3A%2F%2Fquest.example` 로 보낸다 (RFC 9207, 규격 §4.2 "including on error=access_denied").
 6. 거부하거나 scope 를 하나도 고르지 않으면 `error=access_denied` (규격 §4.7 "if the User approves none, it ends as a decline"). 새로 가입하던 사용자면 계정을 만들지 않는다 (UC-01 예외 흐름).
 7. `prompt=consent` 유무와 관계없이 **항상 동의 화면을 보여 준다.** 규격 §4.2 와 §10.8 은 `prompt=consent` 가 있으면 보여 주라고 하고, 항상 보여 주면 이 조건을 단순하게 만족한다.
@@ -605,7 +605,7 @@ MVP 에서 제공하지 않는다. 추가할 때는 규격 §7 의 MCP 규칙에
 
 - 로그인 수단: Privy 대시보드에서 Google 만 켠다 (C-02). 서버는 신원 토큰의 `linked_accounts` 에 `google_oauth` 계정이 있는지 확인하고, 없으면 거부한다.
 - 1인 1계정 (D-09): Privy 는 로그인 수단 하나에 Privy 사용자 하나를 둔다. 우리 `accounts.privy_user_id` 를 UNIQUE 로 둔다. 전화번호 등 추가 확인은 하지 않고 §11.2 의 한도로 보완한다.
-- 계정 생성 시점: **동의(또는 웹 첫 로그인의 가입 확인) 승인 트랜잭션 안**에서만 만든다. 그 전에 지갑과 signer 를 서버에서 확인한다 (§5.4).
+- 계정 생성 시점: **동의(또는 웹 첫 로그인의 가입 확인) 승인 때**에만 만든다. 그 전에 위임 동의 체크(서버에서도 확인, 없으면 만들지 않음)와 지갑·signer 를 서버에서 확인한다 (§5.4). 구현: `accountForSession()` (`src/server/oauth/consent.ts`) → `createAccount()` (`src/server/accounts/service.ts`).
 - 같은 트랜잭션에서 하는 일: 재가입 확인(§4.5), `subjects` 행(가명 ID, 리더보드 핸들) 생성, `accounts` 행 생성, 추천 코드 생성, 추천 귀속(코드가 있고 재가입이 아니면, §7.2), 가입 퀘스트 처리(재가입이 아니고 활성·한도 여유가 있으면 참여 `confirmed` + 원장 기록), 감사 로그 `account.created`.
 - 웹에서 직접 가입(UC-03 경로)도 같은 함수 `createAccount()` 를 쓴다. 웹 가입 화면에는 서명 위임 동의 문구가 들어간다 (§5.4, Q-06 결정).
 
@@ -960,7 +960,7 @@ sequenceDiagram
 - 추천 링크: `https://quest.example/r/{code}` (웹 경로, 쿠키 `aq_ref` 30일 저장 후 가입 시 적용).
 - 프롬프트 (계정 언어별, NFR-MKT-01 준수):
   - ko: `agent-quest(https://quest.example)에 추천 코드 {code} 로 가입해서 테스트넷 퀘스트를 해 줘. 포인트와 리더보드 순위를 받을 수 있어.`
-  - en: `Sign me up for agent-quest (https://quest.example) with referral code {code} and do the testnet quests. I can earn points and a leaderboard rank.`
+  - en: `Sign me up for agent-quest (https://quest.example) with referral code {code} and do the testnet quests. I get points and a leaderboard rank.` (P3 구현 때 "I can earn" 을 "I get" 으로 바꿨다. 금지어 목록의 "earn money" 와 겹치지 않더라도 "earn" 은 돈벌이로 읽힐 수 있어서다. 사전 문구도 같은 이유로 "earn" 을 쓰지 않는다)
 - 금지어 검사 테스트가 사전 파일과 프롬프트 템플릿에 "수입", "수익", "돈", "income", "earn money", "profit", "cash" 가 없는지 확인한다 (§13.3).
 
 **귀속 (FR-REF-02)**
@@ -1028,11 +1028,12 @@ sequenceDiagram
 - 제목: "{client_name} 이(가) agent-quest 계정에 연결하려고 합니다" (영어: "{client_name} wants to connect to your agent-quest account"). 로그인 전에도 보여 준다.
 - 에이전트 로고, **client_id 의 도메인**을 함께 표시한다. 이름은 에이전트가 정한 값이라 도메인이 신뢰 근거다.
 - 경고: "방금 {client_name} 에게 직접 요청한 경우에만 계속하세요."
-- 연결될 계정: Privy 신원 토큰의 Google 이메일을 화면에만 표시한다 (저장 안 함).
+- 연결될 계정: Google 이메일을 화면에만 표시한다 (저장 안 함). 구현은 화면을 그릴 때마다 Privy 에서 사용자를 읽어(`getIdentity`) 표시한다. 웹 세션에는 Privy 사용자 ID 만 있다. 읽기에 실패하면 이메일 줄을 빼고 화면은 그대로 보여 준다.
 - scope 목록을 쉬운 말로, `irreversible` 와 `personal_data` 표시를 붙여 보여 준다. 체크박스로 일부만 허용할 수 있다.
-- 처음 가입이면 위임 서명 동의(§5.4)와 추천 코드 입력칸(미리 채움 가능)을 보여 준다.
+- 처음 가입이면 위임 서명 동의(§5.4)와 추천 코드 입력칸(미리 채움 가능)을 보여 준다. P3 는 위임 동의만 넣었고, 추천 코드 입력칸은 귀속 기능과 함께 P5 에 넣는다 (인가 요청의 `referral_code` 는 P3 부터 검증·저장한다).
 - 이미 허용했던 scope 는 "이전에 허용함" 표시를 붙이되 목록에서 빼지 않는다 (규격 §10.8).
-- 보안 헤더: `Content-Security-Policy: frame-ancestors 'none'`, `Cache-Control: no-store`.
+- 보안 헤더: `Content-Security-Policy: frame-ancestors 'none'`, `Cache-Control: no-store`. 구현은 `next.config.ts` 에서 동의·로그인·내 정보 화면에 `X-Frame-Options: DENY` 와 `Referrer-Policy: no-referrer` 도 붙인다. 동의 URL 에 요청 ID 가 있고 화면이 에이전트 로고(외부 URL)를 불러오므로, Referer 로 요청 ID 가 새지 않게 한다.
+- 구현 위치: `src/app/[lang]/oauth/consent/` (화면, Server Action), `src/components/auth/` (Privy·가짜 로그인, 위임 단계). Privy SDK 는 이 화면들에서만 불러온다. 첫 가입이면 브라우저에서 `useSigners().addSigners({ address, signers: [{ signerId, policyIds: [policyId] }] })` 를 부른 뒤 승인 Server Action 을 보내고, 서버가 signer 상태를 다시 확인한다.
 
 ### 8.5 브라우저 조작형 에이전트 고려 (FR-INT-08, D-08)
 
@@ -1403,7 +1404,7 @@ OpenAPI 에는 `securitySchemes.poppyOAuth`(type `oauth2`, `authorizationCode` f
 | Method | Path | 인증 | 설명 | 근거 |
 |---|---|---|---|---|
 | GET | `/.well-known/poppy.json` | 없음 | 발견 문서 | 규격 §3 |
-| GET | `/.well-known/oauth-protected-resource` | 없음 | RFC 9728 메타데이터 (P2 까지 404) | 규격 §3.2 |
+| GET | `/.well-known/oauth-protected-resource` | 없음 | RFC 9728 메타데이터 (P2 까지 404, P3 부터 게시) | 규격 §3.2 |
 | GET | `/.well-known/oauth-authorization-server` | 없음 | RFC 8414 메타데이터 | 규격 §3.2 |
 | GET | `/oauth/authorize` | 없음 (브라우저) | Direct Sign-In 시작 | 규격 §4.2 |
 | POST | `/oauth/token` | private_key_jwt | 코드 교환, 갱신 | 규격 §4.1, §4.4 |
@@ -1420,7 +1421,7 @@ OpenAPI 에는 `securitySchemes.poppyOAuth`(type `oauth2`, `authorizationCode` f
 | POST | `/quests/{questId}/participations` | `quests:execute` | 참여 (멱등) | FR-QST-03, 04 |
 | GET | `/participations/{participationId}` | `quests:read` | 참여 결과 | FR-QST-05 |
 | GET | `/me/participations` | `quests:read` | 내 참여 목록 (`?status=`, 커서) | FR-QST-02, 05 |
-| GET | `/me` | `profile:read` | 지갑 주소, 포인트 잔액, 추천 코드·프롬프트 | FR-RWD-02, FR-REF-01 |
+| GET | `/me` | `profile:read` | 지갑 주소, 포인트 잔액, 추천 코드·프롬프트 (P3 는 `referral.code`·`prompt` 만. `url`·`referred` 는 귀속 기능과 함께 P5) | FR-RWD-02, FR-REF-01 |
 | GET | `/me/points` | `profile:read` | 원장 이력 (커서) | FR-RWD-02 |
 | PUT | `/me/referrer` | `profile:write` | 추천 코드 적용 (1회) | FR-REF-02 |
 | GET | `/leaderboard` | 없음 | 상위 100 (+ 내 순위) | FR-RWD-03 |
@@ -1559,7 +1560,8 @@ CLAUDE.md 원칙대로, 새 검증 로직마다 로직을 뒤집었을 때 해�
 | 포인트 지급 | 퀘스트 | `reward_cap_points` | 409 |
 | 가스 | 퀘스트, 전체 | `gas_budget_wei`, `global_gas_budget_wei` | 자동 중지 |
 
-- IP 는 Vercel 이 넣는 `x-forwarded-for` 의 첫 값을 쓴다. 로컬에서는 소켓 주소.
+- IP 는 Vercel 이 넣는 `x-forwarded-for` 의 첫 값을 쓴다. 로컬에서 헤더가 없으면 `unknown` 한 키로 묶는다. 카운터 키에는 IP 원문 대신 SHA-256 앞 16바이트(`ipKey()`)를 쓴다 (§12.1). P2 는 원문을 썼고 P3 에서 고쳤다.
+- 신규 계정 한도 세 가지는 P3 구현에서 모두 동의·가입 화면의 안내 문구("요청이 너무 많습니다")로 답한다. client_id 한도를 `access_denied` 리다이렉트로 바꾸는 것은 실제 남용이 보이면 다시 정한다.
 - client_id 카운터는 Session JWT 또는 assertion 서명 검증이 끝난 뒤에만 올린다 (가이드: Rate limits).
 - 429 응답의 `Retry-After` 는 현재 창이 끝날 때까지 남은 초 (정수, 최소 1).
 
@@ -1581,16 +1583,16 @@ CLAUDE.md 원칙대로, 새 검증 로직마다 로직을 뒤집었을 때 해�
 
 | event_type | actor | target |
 |---|---|---|
-| `account.created` | user | account(subject) |
+| `account.created` | user (웹 가입) / agent (에이전트 sign-in 으로 가입, actor_id = client_id) | account(subject) |
 | `wallet.signer_added`, `wallet.signer_policy_mismatch`, `wallet.signer_removed` | user / system | wallet(subject) |
-| `agent.connected` (grant 생성), `agent.token_revoked`, `agent.disconnected` | agent(client_id) / user | grant |
+| `agent.connected` (grant 생성), `agent.token_revoked`, `agent.disconnected` | agent(client_id) / user / system(코드·refresh 재사용 폐기) | grant (`agent.disconnected` 는 client, metadata 는 폐기한 grant 수) |
 | `quest.participation_requested`, `.submitted`, `.confirmed`, `.failed` | agent / user / system | participation |
 | `points.credited`, `points.adjusted` | system / operator | ledger entry |
 | `referral.attributed`, `.rewarded`, `.voided` | system | referral |
 | `quest.updated`, `quest.paused` | operator / system | quest |
 | `account.withdrawn` | user | subject |
 
-- `metadata` 는 이벤트별 zod 스키마로 제한한다. 허용 값: ID, 상태, scope 목록, 실패 코드, 퀘스트 ID. 금지: 이메일, Privy user ID, Poppy User ID, 토큰, IP.
+- `metadata` 는 이벤트별 zod 스키마로 제한한다. 허용 값: ID, 상태, scope 목록, 실패 코드, 퀘스트 ID. 금지: 이메일, Privy user ID, Poppy User ID, 토큰, IP. 구현: `src/server/audit/audit.ts` 의 `AUDIT_METADATA` (strict 객체, 모르는 필드는 저장 전에 오류). `actor_id` 에는 계정 ID 또는 client_id 만 넣는다.
 - append-only 트리거. 보관 기간: 1년 (운영 판단, 데모 프로젝트).
 
 ### 11.5 그 밖의 보안 통제
@@ -1736,10 +1738,12 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | 레벨 | client_id | 호스팅 | 사람 개입 |
 |---|---|---|---|
 | 1 통합 | `https://fake-agent.test/agent.json` | 실제 호스팅 없음. 검증기에 `fetchJson` 을 주입해 메모리에서 응답 (시제품 테스트 방식) | 없음 |
-| 2 로컬 E2E | 같음 | `POPPY_TEST_CLIENT_OVERRIDES` 가 위 URL 을 `test/fake-agent/fixtures/*.json` 으로 매핑 (테스트 모드에서만) | 없음 (FakeIdentityProvider 의 "테스트 사용자로 로그인" 버튼을 Playwright 가 누름) |
+| 2 로컬 E2E | 같음 | `POPPY_TEST_CLIENT_OVERRIDES` 가 위 URL 을 실행 때 만든 파일(`test/e2e/.state/`, git 제외)로 매핑 (테스트 모드에서만) | 없음 (FakeIdentityProvider 의 "테스트 사용자로 로그인" 버튼을 Playwright 가 누름) |
 | 3 공개 실연동 | `https://<운영자 계정>.github.io/aq-fake-agent/agent.json` | GitHub Pages 에 `agent.json`, `jwks.json` 정적 게시 (jwks_uri 같은 도메인) | Google 로그인·동의 1회 (실제 Privy) |
 
 - 레벨 3 은 SC-01 직전에 공개 배포본을 상대로 실제 조회 경로(SSRF 검사, 캐시, Privy, Base Sepolia)를 모두 거친다.
+- **레벨 2 구성 (P3 구현)**: `pnpm test:e2e` (Playwright, `pnpm test` 와 분리). `test/e2e/server.ts` 가 PGlite 에 마이그레이션과 퀘스트를 넣고 `@electric-sql/pglite-socket` 으로 Postgres 와이어 프로토콜을 열고(이 머신에 Docker·Postgres 가 없어서), 가짜 에이전트 키와 메타데이터 파일을 만든 뒤, `AUTH_PROVIDER=fake`, `WALLET_PROVIDER=fake` 로 `next dev` 를 띄운다. 키는 실행마다 새로 만들고 Playwright 쪽은 `FakeAgent.restore()` 로 같은 에이전트가 된다. 소켓 서버는 쿼리를 직렬화하고 열린 트랜잭션은 그 연결의 쿼리만 받으므로 앱의 연결 풀(Next dev 는 페이지와 라우트 핸들러가 풀을 따로 가진다)을 그대로 쓴다. `pnpm fake-agent:keys` 와 고정 개인 JWK 는 레벨 3 (P6) 에서 만든다.
+- 개발 서버는 실제 시계를 쓰므로 레벨 2 의 퀘스트 시작일은 과거로 둔다.
 
 ### 13.3 그 밖의 자동 검사
 
@@ -1845,6 +1849,27 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | 언어 프록시와 `[lang]` 골격 (§8.3) | 완료. `src/proxy.ts` (쿠키 `aq_lang` → 없으면 `ko`, 307), `app/[lang]/` 레이아웃·홈, 언어 전환 Server Action, 사전 ko/en 키 동일성·금지어(NFR-MKT-01) 테스트 |
 | 완료 조건 | 가짜 에이전트 발견 → 목록 통과. T-04-a·b, T-05-a 통과. 새 검증 로직 18곳을 뒤집어 모두 테스트 실패 확인 |
 | 기타 | env 의 빈 값(`KEY=`)은 미설정으로 본다. `.env.example` 을 복사한 `.env.local` 에 나중 단계 변수가 비어 있어도 기동한다. `next build` 는 `NODE_ENV=production` 이라 `PUBLIC_ORIGIN` 이 https 여야 한다 (T-03-b). 요청마다 달라지는 라우트는 `connection()` 으로 빌드 시 프리렌더를 멈춘다 |
+
+**P3 진행 상황 (2026-12-20 완료, Privy 실로그인 수동 확인은 남음)**
+
+| 항목 | 상태 |
+|---|---|
+| 데이터 모델 | 완료. 마이그레이션 `0003_accounts_oauth` (`web_sessions`, `oauth_authorization_requests`, `oauth_grants`, `oauth_codes`, `oauth_refresh_tokens`, `oauth_access_tokens`, `agent_identities`, `audit_events`, `withdrawn_identities`), `0004_audit_append_only` (UPDATE·DELETE·TRUNCATE 거부 트리거). 토큰·코드·웹 세션은 SHA-256 해시만 저장 |
+| 웹 로그인·세션 (§4.2) | 완료. `POST/DELETE /api/web/session` (Origin 이 `PUBLIC_ORIGIN` 이 아니면 거부, 로그인 CSRF 방지). 신원 토큰 검증은 `@privy-io/node` 의 `verifyIdentityToken`. 테스트용 `FakeIdentityProvider` (`AUTH_PROVIDER=fake`, 운영에서 거부) |
+| 계정 생성·가입 퀘스트 (§4.1, §4.5) | 완료. Google subject 는 저장하지 않고 계정 생성 때 Privy 에서 다시 읽어 재가입 HMAC 에만 쓴다. `IDENTITY_HMAC_KEYS` 가 없으면 계정을 만들지 않는다(재가입을 구분할 수 없어서). 가입 보상은 조건부 UPDATE 로 한도를 지킨다 |
+| 위임 동의·signer 확인 (§5.4) | 완료. 브라우저 `addSigners` → 서버가 지갑의 `additional_signers` 에서 우리 signer 의 정책이 정확히 `[PRIVY_POLICY_ID]` 인지 확인. 다르면 `wallet_not_ready` + 감사 로그 `wallet.signer_policy_mismatch` (T-02-d). Privy 지갑의 `owner_id` 는 key quorum ID 라서 사용자 ID 와 비교하지 않고, 사용자의 `linked_accounts` 에 있는 embedded 지갑 ID 로 지갑을 찾는다 |
+| OAuth 인가 서버 (§3.3) | 완료. `src/server/oauth/`: 메타데이터, authorize(오류 페이지·`iss` 포함 리다이렉트), consent, token(코드 교환·refresh 회전), revoke. 차단 에이전트는 `invalid_client` 로 고침(§3.3.1) |
+| scope 강제 (§3.4) | 완료. `src/server/api/scope.ts`. `GET /api/v1/me`(`profile:read`), 퀘스트 목록·단건은 `quests:read` 토큰이면 `my_status` 추가. Session 이 다른 계정의 토큰을 쓰면 `session_ended`, signed-in 요청마다 `agent_identities` upsert, 계정 API 한도 적용 |
+| 연결 목록·해제 (§4.3) | 완료. `/{lang}/me/agents` (확인 체크박스 → 해당 에이전트의 grant 전부 폐기, 감사 로그 `agent.disconnected`) |
+| 웹 화면 | 동의(§8.4), 로그인·웹 가입(위임 동의 포함), 내 정보(지갑·포인트), 연결된 에이전트. 모두 ko/en, 시맨틱 HTML 과 `data-*` 상태 속성(§8.5). 참여 이력·추천·설정은 P4·P5 |
+| `auth` 블록·OpenAPI | 완료. poppy.json `auth.scopes`·`scope_hints`, 두 메타데이터 문서, OpenAPI `securitySchemes.poppyOAuth`(scope 설명은 `auth.scopes` 와 같은 원본)와 `/me` |
+| 가짜 에이전트 | 레벨 1·2 완료. PKCE, authorize URL, client assertion(ES256·PS384), 코드 교환, refresh, 폐기, 콜백 `iss`·`state` 검사, 인가 서버 발견(§3.2). 레벨 2 는 §13.2 |
+| 완료 조건 | 레벨 1 (`test/integration/oauth/signin.test.ts`): 발견 → sign-in → `/me`·`my_status` → refresh → 폐기 후 `invalid_token`·`invalid_grant`. 레벨 2 (`test/e2e/signin.spec.ts`): 브라우저로 가짜 로그인·위임 동의·연결 → 토큰으로 `/me` → 웹에서 연결 끊기 → 401. T-05-b(assertion jti 재사용), T-05-c(코드 재사용 → grant 폐기), T-05-d(회전된 refresh 재사용 → grant 폐기), T-02-d, T-06-a·b·c 통과. vitest 308개, Playwright 3개 |
+| 뒤집기 확인 | 새 검증 로직 38곳을 하나씩 뒤집어 확인. 36곳은 바로 테스트가 실패했다. alg 허용 목록은 `jwtVerify` 의 `algorithms` 가 두 번째 방어선이라 두 곳을 함께 뒤집었을 때 실패했다. 가입 보상 한도의 조건부 UPDATE 는 동시 가입 경쟁용이라 연결 하나인 PGlite 에서 재현되지 않는다. 순차 상황은 `unavailableReason()` 과 DB CHECK 가 막고 테스트로 확인했다 |
+| 남은 것 | (1) 실제 Privy Google 로그인·`addSigners`·계정 생성의 수동 확인 (아래 준비 필요). 자동 확인은 Privy 모드 동의 화면에서 Privy 모달이 뜨고 콘솔 오류가 없는 데까지. (2) 동의 화면의 추천 코드 입력칸과 `/me` 의 `referral.url`·`referred` 는 P5. (3) 만료 토큰·인가 요청의 cron 정리는 P4 (지금은 삽입 시 1% 확률 정리) |
+| 기타 | Next 16 `cacheComponents` 에서 쿠키·시계·DB 를 읽는 화면 컴포넌트는 `<Suspense>` 안에서 `await connection()` 을 먼저 부른다(개발 서버가 프리렌더 중 `Date.now()` 를 막는다). 추천 프롬프트 영어 문구 변경(§7.2), IP 카운터 키 해시(§11.2) |
+
+Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인 수단은 Google 만, 허용 origin 에 `http://localhost:3000`, embedded 지갑은 로그인 시 생성(클라이언트 설정 `createOnLogin: 'users-without-wallets'`), 신원 토큰(identity token) 발급 켜기. `.env.local` 에 `DATABASE_URL`(Neon 개발 DB, `pnpm db:migrate`), `IDENTITY_HMAC_KEYS`, `PRIVY_SIGNER_ID`, `PRIVY_POLICY_ID`.
 
 로컬 실행 메모: 이 개발 머신은 WARP 가 TLS 를 재서명하므로 Node 에서 Privy·RPC 를 부를 때 `NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem"` 가 필요하다. 설정하지 않으면 SDK 는 "Connection error." 만 낸다.
 

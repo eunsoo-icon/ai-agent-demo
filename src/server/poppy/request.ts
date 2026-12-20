@@ -10,7 +10,14 @@ import { enforce } from '@/server/ratelimit/limiter'
 
 import type { AgentKeyResolver } from './agentKeys'
 import { type DelegationCache, verifySessionJwt } from './session'
-import { assertClientAllowed, findOrStartSession, PgReplayStore, rememberClient, type SessionRecord } from './stores'
+import {
+  assertClientAllowed,
+  bindSessionAccount,
+  findOrStartSession,
+  PgReplayStore,
+  rememberClient,
+  type SessionRecord,
+} from './stores'
 
 // The one place agent requests are verified (design §3.2; guide: Verifying the Session header).
 // Handlers receive only the verified result, never raw claims.
@@ -21,7 +28,7 @@ export interface AccessTokenInfo {
   scopes: string[]
 }
 
-/** Access token lookup. Arrives with the authorization server in P3. */
+/** Access token lookup (src/server/oauth/tokens.ts). */
 export interface AccessTokenStore {
   lookup(token: string, nowSec: number): Promise<AccessTokenInfo | null>
 }
@@ -54,9 +61,19 @@ const CREDENTIAL_QUERY_PARAMS = ['access_token', 'poppy_session', 'session', 'to
 
 /** Client network address: first X-Forwarded-For entry (set by Vercel), else a shared bucket. */
 export function clientIp(request: Request): string {
-  const xff = request.headers.get('x-forwarded-for')
+  return clientIpFromHeaders(request.headers)
+}
+
+/** Same as clientIp, for Server Actions that only have `headers()`. */
+export function clientIpFromHeaders(headers: Headers): string {
+  const xff = headers.get('x-forwarded-for')
   const first = xff?.split(',')[0]?.trim()
   return first || 'unknown'
+}
+
+/** Counter key for a network address: SHA-256, first 16 bytes, never the raw IP (design §12.1). */
+export function ipKey(ip: string): string {
+  return createHash('sha256').update(`ip\n${ip}`).digest('base64url').slice(0, 22)
 }
 
 /** Counter key for a Poppy User ID: hashed so raw IDs do not sit in the counters table. */
@@ -79,7 +96,7 @@ export async function verifyPoppyRequest(
   opts: VerifyRequestOptions,
 ): Promise<VerifiedPoppy | null> {
   const now = deps.now()
-  await enforce(deps.db, LIMITS.unverifiedPerIp, clientIp(request), now)
+  await enforce(deps.db, LIMITS.unverifiedPerIp, ipKey(clientIp(request)), now)
 
   const url = new URL(request.url)
   if (CREDENTIAL_QUERY_PARAMS.some((p) => url.searchParams.has(p))) {
@@ -141,6 +158,12 @@ export async function verifyPoppyRequest(
     const doc = await deps.keys.document(verified.clientId)
     await rememberClient(deps.db, verified.clientId, { name: doc.clientName, logoUri: doc.logoUri })
   })
+  if (token) {
+    // A Session is signed in on each request carrying a token (spec §5.4). One account per Session:
+    // a token for another account ends it (spec §5.4 MAY, design §3.2 step 9).
+    await bindSessionAccount(deps.db, verified, session, token.accountId, now)
+    await enforce(deps.db, LIMITS.accountApiPerAccount, token.accountId, now)
+  }
 
   return {
     clientId: verified.clientId,

@@ -14,10 +14,12 @@
     "contracts:deploy:dry": "cd contracts && forge script script/Deploy.s.sol",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "spike:privy": "tsx test/live/spike/privy-spike.ts"
+    "spike:privy": "tsx test/live/spike/privy-spike.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@privy-io/node": "^0.43.0",
+    "@privy-io/react-auth": "3.54.0",
     "drizzle-orm": "^0.45.4",
     "jose": "^6.3.1",
     "next": "16.5.3",
@@ -31,7 +33,9 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "0.3.4",
     "@openzeppelin/contracts": "^5.6.1",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",

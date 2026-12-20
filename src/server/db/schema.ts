@@ -1,12 +1,15 @@
 // Drizzle schema. Source of truth: docs/design.md §9.
 // P1: subjects, accounts, quests, participations, points_ledger. P2: Poppy clients, sessions, replay, rate limits.
-// Append-only triggers for points_ledger live in a custom SQL migration (drizzle/0001_*.sql).
+// P3: web sessions, OAuth, agent identities, audit events, withdrawn identities.
+// Append-only triggers (points_ledger, audit_events) live in custom SQL migrations.
 
 import { sql } from 'drizzle-orm'
 import {
   bigint,
   boolean,
   check,
+  customType,
+  date,
   index,
   integer,
   jsonb,
@@ -245,3 +248,195 @@ export const rateLimitCounters = pgTable(
   },
   (t) => [primaryKey({ columns: [t.key, t.windowStart] }), index('rl_window_idx').on(t.windowStart)],
 )
+
+// ---------------------------------------------------------------- Accounts and OAuth (P3, design §4, §9.2)
+
+const bytea = customType<{ data: Buffer; driverData: Buffer | Uint8Array }>({
+  dataType: () => 'bytea',
+  fromDriver: (v) => Buffer.from(v),
+})
+
+/** Browser sign-in (design §4.2). Before sign-up finishes the row has no account yet. */
+export const webSessions = pgTable(
+  'web_sessions',
+  {
+    idHash: text('id_hash').primaryKey(),
+    privyUserId: text('privy_user_id').notNull(),
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'cascade' }),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    lastSeenAt: tstz('last_seen_at').notNull().defaultNow(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (t) => [index('web_sessions_account_idx').on(t.accountId), index('web_sessions_expires_idx').on(t.expiresAt)],
+)
+
+export const GRANT_REVOKED_REASONS = [
+  'agent_revoked',
+  'user_disconnected',
+  'refresh_reuse',
+  'code_reuse',
+  'account_withdrawn',
+] as const
+
+/** A verified authorization request, waiting for the User on the consent page (design §3.3.2). */
+export const oauthAuthorizationRequests = pgTable(
+  'oauth_authorization_requests',
+  {
+    id: text('id').primaryKey(),
+    clientId: text('client_id').notNull(),
+    redirectUri: text('redirect_uri').notNull(),
+    scopes: text('scopes').array().notNull(),
+    state: text('state'),
+    codeChallenge: text('code_challenge').notNull(),
+    referralCode: text('referral_code'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    expiresAt: tstz('expires_at').notNull(),
+    consumedAt: tstz('consumed_at'),
+  },
+  (t) => [index('authz_requests_expires_idx').on(t.expiresAt)],
+)
+
+/** One sign-in = one grant = one token family (design §4.3). */
+export const oauthGrants = pgTable(
+  'oauth_grants',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    clientId: text('client_id').notNull(),
+    scopes: text('scopes').array().notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    lastUsedAt: tstz('last_used_at'),
+    revokedAt: tstz('revoked_at'),
+    revokedReason: text('revoked_reason', { enum: GRANT_REVOKED_REASONS }),
+  },
+  (t) => [
+    check(
+      'grants_revoked_ck',
+      sql`(${t.revokedAt} IS NULL) = (${t.revokedReason} IS NULL) AND (${t.revokedReason} IS NULL OR ${t.revokedReason} IN (${inList(GRANT_REVOKED_REASONS)}))`,
+    ),
+    index('grants_account_client_idx')
+      .on(t.accountId, t.clientId)
+      .where(sql`${t.revokedAt} IS NULL`),
+  ],
+)
+
+/** Authorization codes: 60 s, one use, stored as SHA-256 (design §3.3.2, §3.5). */
+export const oauthCodes = pgTable('oauth_codes', {
+  codeHash: text('code_hash').primaryKey(),
+  requestId: text('request_id')
+    .notNull()
+    .references(() => oauthAuthorizationRequests.id, { onDelete: 'cascade' }),
+  grantId: uuid('grant_id')
+    .notNull()
+    .references(() => oauthGrants.id, { onDelete: 'cascade' }),
+  clientId: text('client_id').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  codeChallenge: text('code_challenge').notNull(),
+  scopes: text('scopes').array().notNull(),
+  expiresAt: tstz('expires_at').notNull(),
+  usedAt: tstz('used_at'),
+})
+
+/** Rotating refresh tokens (design §3.3.3). A rotated token presented again revokes the grant. */
+export const oauthRefreshTokens = pgTable(
+  'oauth_refresh_tokens',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    grantId: uuid('grant_id')
+      .notNull()
+      .references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    parentHash: text('parent_hash'),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    expiresAt: tstz('expires_at').notNull(),
+    rotatedAt: tstz('rotated_at'),
+  },
+  (t) => [index('refresh_grant_idx').on(t.grantId)],
+)
+
+/** Opaque access tokens, checked against their grant on every request (design K-04). */
+export const oauthAccessTokens = pgTable(
+  'oauth_access_tokens',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    grantId: uuid('grant_id')
+      .notNull()
+      .references(() => oauthGrants.id, { onDelete: 'cascade' }),
+    clientId: text('client_id').notNull(),
+    scopes: text('scopes').array().notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (t) => [index('access_expires_idx').on(t.expiresAt), index('access_grant_idx').on(t.grantId)],
+)
+
+/** Which agent User IDs belong to an account (FR-ACC-03). Deleted on withdrawal. */
+export const agentIdentities = pgTable(
+  'agent_identities',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    clientId: text('client_id').notNull(),
+    poppyUserId: text('poppy_user_id').notNull(),
+    agentId: text('agent_id'),
+    firstSeenAt: tstz('first_seen_at').notNull().defaultNow(),
+    lastSeenAt: tstz('last_seen_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.clientId, t.poppyUserId] })],
+)
+
+export const AUDIT_EVENT_TYPES = [
+  'account.created',
+  'wallet.signer_added',
+  'wallet.signer_policy_mismatch',
+  'wallet.signer_removed',
+  'agent.connected',
+  'agent.token_revoked',
+  'agent.disconnected',
+  'quest.participation_requested',
+  'quest.participation_submitted',
+  'quest.participation_confirmed',
+  'quest.participation_failed',
+  'points.credited',
+  'points.adjusted',
+  'referral.attributed',
+  'referral.rewarded',
+  'referral.voided',
+  'quest.updated',
+  'quest.paused',
+  'account.withdrawn',
+] as const
+export const AUDIT_ACTOR_TYPES = ['user', 'agent', 'system', 'operator'] as const
+
+/** Append-only audit trail (NFR-SEC-06, design §11.4). No personal data in any column. */
+export const auditEvents = pgTable(
+  'audit_events',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+    occurredAt: tstz('occurred_at').notNull().defaultNow(),
+    eventType: text('event_type', { enum: AUDIT_EVENT_TYPES }).notNull(),
+    subjectId: uuid('subject_id').references(() => subjects.id),
+    actorType: text('actor_type', { enum: AUDIT_ACTOR_TYPES }).notNull(),
+    actorId: text('actor_id'),
+    targetType: text('target_type').notNull(),
+    targetId: text('target_id'),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  },
+  (t) => [
+    check('audit_event_type_ck', sql`${t.eventType} IN (${inList(AUDIT_EVENT_TYPES)})`),
+    check('audit_actor_type_ck', sql`${t.actorType} IN (${inList(AUDIT_ACTOR_TYPES)})`),
+    index('audit_subject_idx').on(t.subjectId, t.occurredAt),
+  ],
+)
+
+/**
+ * Google identities that withdrew, as keyed HMACs only (design §4.5). Deliberately no column that
+ * points at a subject, account or ledger row, and only the date of withdrawal.
+ */
+export const withdrawnIdentities = pgTable('withdrawn_identities', {
+  identityHmac: bytea('identity_hmac').primaryKey(),
+  keyVersion: smallint('key_version').notNull(),
+  withdrawnOn: date('withdrawn_on', { mode: 'string' }).notNull(),
+})

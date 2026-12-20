@@ -1,11 +1,11 @@
 import 'server-only'
 
-import { and, asc, eq, ne } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne } from 'drizzle-orm'
 import { z } from 'zod'
 
 import { BASE_SEPOLIA_CHAIN_ID } from '@/server/config/env'
 import type { Db } from '@/server/db/client'
-import { quests } from '@/server/db/schema'
+import { PARTICIPATION_STATUSES, participations, quests } from '@/server/db/schema'
 import { ApiError } from '@/server/http/errors'
 
 // Quest listing for agents (FR-QST-01, FR-QST-02; design §6.1, §10.3). English only (D-02).
@@ -40,6 +40,10 @@ export const QuestSchema = z
       .object({ name: z.string(), mock: z.boolean() })
       .nullable()
       .describe('Partner shown with the quest. `mock: true` means a test stand-in, not a real company.'),
+    my_status: z
+      .enum([...PARTICIPATION_STATUSES, 'not_joined'])
+      .optional()
+      .describe('Your participation status. Present only with an access token that has quests:read.'),
   })
   .meta({ id: 'Quest' })
 
@@ -61,9 +65,12 @@ export function unavailableReason(q: QuestRow, now: Date): QuestDto['unavailable
   return null
 }
 
-export function toQuestDto(q: QuestRow, now: Date): QuestDto {
+export type MyStatus = NonNullable<QuestDto['my_status']>
+
+export function toQuestDto(q: QuestRow, now: Date, myStatus?: MyStatus): QuestDto {
   const reason = unavailableReason(q, now)
   return {
+    ...(myStatus ? { my_status: myStatus } : {}),
     id: q.id,
     kind: q.kind,
     title: q.content.title.en,
@@ -79,18 +86,30 @@ export function toQuestDto(q: QuestRow, now: Date): QuestDto {
   }
 }
 
-/** Published quests: everything except drafts. */
-export async function listQuests(db: Db, now: Date): Promise<QuestDto[]> {
-  const rows = await db.select().from(quests).where(ne(quests.status, 'draft')).orderBy(asc(quests.startsAt), asc(quests.id))
-  return rows.map((q) => toQuestDto(q, now))
+/** Participation status per quest for one account, for `my_status` (design §10.3). */
+async function statusesFor(db: Db, accountId: string, questIds: string[]): Promise<Map<string, MyStatus>> {
+  if (questIds.length === 0) return new Map()
+  const rows = await db
+    .select({ questId: participations.questId, status: participations.status })
+    .from(participations)
+    .where(and(eq(participations.accountId, accountId), inArray(participations.questId, questIds)))
+  return new Map(rows.map((r) => [r.questId, r.status]))
 }
 
-export async function getQuest(db: Db, id: string, now: Date): Promise<QuestDto> {
+/** Published quests: everything except drafts. With `accountId`, each carries my_status. */
+export async function listQuests(db: Db, now: Date, accountId?: string): Promise<QuestDto[]> {
+  const rows = await db.select().from(quests).where(ne(quests.status, 'draft')).orderBy(asc(quests.startsAt), asc(quests.id))
+  const mine = accountId ? await statusesFor(db, accountId, rows.map((q) => q.id)) : undefined
+  return rows.map((q) => toQuestDto(q, now, mine ? (mine.get(q.id) ?? 'not_joined') : undefined))
+}
+
+export async function getQuest(db: Db, id: string, now: Date, accountId?: string): Promise<QuestDto> {
   const rows = await db
     .select()
     .from(quests)
     .where(and(eq(quests.id, id), ne(quests.status, 'draft')))
     .limit(1)
   if (!rows[0]) throw new ApiError('quest_not_found', 'no such quest')
-  return toQuestDto(rows[0], now)
+  const mine = accountId ? await statusesFor(db, accountId, [id]) : undefined
+  return toQuestDto(rows[0], now, mine ? (mine.get(id) ?? 'not_joined') : undefined)
 }

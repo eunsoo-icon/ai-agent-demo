@@ -18,16 +18,24 @@ pnpm dev
 
 ```bash
 pnpm typecheck && pnpm lint && pnpm test
+pnpm test:e2e   # 레벨 2: Playwright + next dev(가짜 로그인·지갑) + PGlite. 처음엔 pnpm exec playwright install chromium
 ```
 
-## 엔드포인트 (P2 시점)
+## 엔드포인트 (P3 시점)
 
 | 경로 | 설명 |
 |---|---|
-| `GET /.well-known/poppy.json` | Poppy 발견 문서 (signed-out). `PUBLIC_ORIGIN` 호스트에서만 응답 |
-| `GET /api/v1/openapi.json` | 에이전트용 OpenAPI |
-| `GET /api/v1/quests` | 퀘스트 목록. `Poppy-Session` 이 있으면 검증한다 |
+| `GET /.well-known/poppy.json` | Poppy 발견 문서 (`auth.scopes`·`scope_hints` 포함). `PUBLIC_ORIGIN` 호스트에서만 응답 |
+| `GET /.well-known/oauth-protected-resource` | RFC 9728 메타데이터 |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 메타데이터 |
+| `GET /oauth/authorize` | Direct Sign-In 시작 → `/{lang}/oauth/consent` |
+| `POST /oauth/token` | 코드 교환, refresh (private_key_jwt) |
+| `POST /oauth/revoke` | 토큰 폐기 (private_key_jwt) |
+| `GET /api/v1/openapi.json` | 에이전트용 OpenAPI (`poppyOAuth` 보안 스킴) |
+| `GET /api/v1/quests` | 퀘스트 목록. `quests:read` 토큰이면 `my_status` 포함 |
 | `GET /api/v1/quests/{questId}` | 퀘스트 단건 |
-| `/{ko,en}/…` | 웹 화면. 언어가 없는 경로는 `aq_lang` 쿠키(없으면 `ko`)로 307 |
+| `GET /api/v1/me` | 지갑, 포인트, 추천 코드·프롬프트 (`profile:read`) |
+| `POST/DELETE /api/web/session` | 웹 로그인 세션 (Privy 신원 토큰 → 쿠키) |
+| `/{ko,en}/…` | 웹 화면 (`/oauth/consent`, `/login`, `/me`, `/me/agents`). 언어가 없는 경로는 `aq_lang` 쿠키(없으면 `ko`)로 307 |
 
 로컬 `next build` 는 `NODE_ENV=production` 이라 `PUBLIC_ORIGIN` 이 https 여야 한다. 확인용으로는 `PUBLIC_ORIGIN=https://quest.example pnpm build`.

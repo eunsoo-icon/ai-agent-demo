@@ -22,6 +22,20 @@
       "when": 1797764914229,
       "tag": "0002_poppy_signed_out",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797766942300,
+      "tag": "0003_accounts_oauth",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797766943579,
+      "tag": "0004_audit_append_only",
+      "breakpoints": true
     }
   ]
 }

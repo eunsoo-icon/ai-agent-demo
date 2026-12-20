@@ -3,11 +3,14 @@ import 'server-only'
 import { z } from 'zod'
 
 import { ERROR_STATUS } from '@/server/http/errors'
+import { SCOPE_DESCRIPTIONS } from '@/server/oauth/scopes'
 import { QuestSchema } from '@/server/quests/service'
 
+import { MeSchema } from './me'
+
 // OpenAPI 3.1 for the agent API, generated from the same zod schemas the handlers use
-// (FR-INT-03; design §10.1). English only (D-02). P2 publishes the signed-out endpoints; P3 adds
-// the oauth2 security scheme and the account endpoints.
+// (FR-INT-03; design §10.1). English only (D-02). P3 adds the oauth2 security scheme, whose scope
+// texts are the poppy.json auth.scopes texts (spec §4.7), and the account endpoint.
 
 const QuestListSchema = z.object({ quests: z.array(QuestSchema) })
 
@@ -24,6 +27,7 @@ function components() {
   registry.add(QuestSchema, { id: 'Quest' })
   registry.add(QuestListSchema, { id: 'QuestList' })
   registry.add(ErrorSchema, { id: 'Error' })
+  registry.add(MeSchema, { id: 'Me' })
   const { schemas } = z.toJSONSchema(registry, { uri: (id) => `#/components/schemas/${id}` }) as {
     schemas: Record<string, Record<string, unknown>>
   }
@@ -40,6 +44,18 @@ const errorResponse = (description: string) => ({ description, content: { 'appli
 
 const poppyHeaders = [{ $ref: '#/components/parameters/PoppySession' }, { $ref: '#/components/parameters/PoppyVersion' }]
 
+/** Works signed out; a token with the scope adds the caller's own data. */
+const optionalScope = (scope: string) => [{}, { poppyOAuth: [scope] }]
+const requiredScope = (scope: string) => [{ poppyOAuth: [scope] }]
+
+const authErrors = {
+  '401': {
+    description:
+      'No token (`WWW-Authenticate: Bearer` naming the scope, no body) or `invalid_token`: sign in again or refresh the token.',
+  },
+  '403': errorResponse('`insufficient_scope`. `WWW-Authenticate` names the scope to ask for.'),
+}
+
 const commonErrors = {
   '400': errorResponse('`invalid_session`, `session_ended`, `version_unsupported` or `invalid_request`.'),
   '429': {
@@ -53,7 +69,7 @@ export function buildOpenApi(publicOrigin: string) {
     openapi: '3.1.0',
     info: {
       title: 'agent-quest API',
-      version: '1.0.0-p2',
+      version: '1.0.0-p3',
       description: [
         'Testnet quests a personal agent can do for its user. Rewards are points for a leaderboard; points have no cash value.',
         '',
@@ -61,6 +77,7 @@ export function buildOpenApi(publicOrigin: string) {
         'Endpoints that do not need the Session still verify the header when it is sent and reject a bad one with `invalid_session`.',
         'Never send tokens or Session JWTs in the URL.',
         '',
+        'Signed-in requests also carry `Authorization: Bearer <access_token>` from Direct Sign-In (see `poppyOAuth`).',
         'Errors are `{ "error": "<code>", "error_description": "..." }`. Responses with 429 or 503 include `Retry-After` in seconds.',
         'The service does not read an `Idempotency-Key` header: joining a quest (coming with sign-in) is idempotent by account and quest.',
       ].join('\n'),
@@ -71,10 +88,13 @@ export function buildOpenApi(publicOrigin: string) {
         get: {
           operationId: 'listQuests',
           summary: 'List quests',
-          description: 'Published quests with their rewards and whether they can be joined now.',
+          description:
+            'Published quests with their rewards and whether they can be joined now. With a `quests:read` token, each quest also has `my_status`.',
           parameters: poppyHeaders,
+          security: optionalScope('quests:read'),
           responses: {
             '200': { description: 'Quests.', content: { 'application/json': { schema: ref('QuestList') } } },
+            ...authErrors,
             ...commonErrors,
           },
         },
@@ -84,9 +104,25 @@ export function buildOpenApi(publicOrigin: string) {
           operationId: 'getQuest',
           summary: 'Get one quest',
           parameters: [{ name: 'questId', in: 'path', required: true, schema: { type: 'string' } }, ...poppyHeaders],
+          security: optionalScope('quests:read'),
           responses: {
             '200': { description: 'The quest.', content: { 'application/json': { schema: ref('Quest') } } },
+            ...authErrors,
             '404': errorResponse('`quest_not_found`.'),
+            ...commonErrors,
+          },
+        },
+      },
+      '/me': {
+        get: {
+          operationId: 'getMe',
+          summary: 'My wallet, points and referral',
+          description: 'The signed-in User\'s wallet address, point balance and referral code with a ready-made prompt.',
+          parameters: poppyHeaders,
+          security: requiredScope('profile:read'),
+          responses: {
+            '200': { description: 'The account.', content: { 'application/json': { schema: ref('Me') } } },
+            ...authErrors,
             ...commonErrors,
           },
         },
@@ -94,6 +130,20 @@ export function buildOpenApi(publicOrigin: string) {
     },
     components: {
       schemas: components(),
+      securitySchemes: {
+        poppyOAuth: {
+          type: 'oauth2',
+          description: 'Direct Sign-In (Personal Agent Protocol 1.0 §4): private_key_jwt client authentication, PKCE S256.',
+          flows: {
+            authorizationCode: {
+              authorizationUrl: `${new URL(publicOrigin).origin}/oauth/authorize`,
+              tokenUrl: `${new URL(publicOrigin).origin}/oauth/token`,
+              refreshUrl: `${new URL(publicOrigin).origin}/oauth/token`,
+              scopes: SCOPE_DESCRIPTIONS,
+            },
+          },
+        },
+      },
       parameters: {
         PoppySession: {
           name: 'Poppy-Session',

@@ -1,9 +1,9 @@
 import 'server-only'
 
-import { and, eq, lt } from 'drizzle-orm'
+import { and, eq, isNull, lt } from 'drizzle-orm'
 
 import type { Db } from '@/server/db/client'
-import { poppyClients, poppyReplay, poppySessions } from '@/server/db/schema'
+import { agentIdentities, poppyClients, poppyReplay, poppySessions } from '@/server/db/schema'
 import { ApiError } from '@/server/http/errors'
 
 import type { ReplayStore } from './session'
@@ -43,10 +43,53 @@ export async function assertClientAllowed(db: Db, clientId: string): Promise<voi
 
 /** Records an agent the first time it verifies, with display data from its client metadata. */
 export async function rememberClient(db: Db, clientId: string, display: { name?: string; logoUri?: string }) {
+  const values = { displayName: display.name ?? null, logoUri: display.logoUri ?? null }
   await db
     .insert(poppyClients)
-    .values({ clientId, displayName: display.name ?? null, logoUri: display.logoUri ?? null })
-    .onConflictDoNothing()
+    .values({ clientId, ...values })
+    .onConflictDoUpdate({ target: poppyClients.clientId, set: { ...values, updatedAt: new Date() } })
+}
+
+/**
+ * Signs the Session in to the token's account and records which agent User ID belongs to the
+ * account (FR-ACC-03, design §4.3). A token for a different account than the Session used before
+ * gets session_ended (spec §5.4).
+ */
+export async function bindSessionAccount(
+  db: Db,
+  c: SessionClaims,
+  session: SessionRecord,
+  accountId: string,
+  nowSec: number,
+): Promise<void> {
+  const now = new Date(nowSec * 1000)
+  if (session.accountId && session.accountId !== accountId) {
+    throw new ApiError('session_ended', 'this Session used another account; start a new Session')
+  }
+  if (!session.accountId) {
+    const rows = await db
+      .update(poppySessions)
+      .set({ accountId })
+      .where(and(eq(poppySessions.clientId, c.clientId), eq(poppySessions.sid, c.sid), isNull(poppySessions.accountId)))
+      .returning({ sid: poppySessions.sid })
+    if (rows.length === 0) {
+      // Another request bound it first; it must be the same account.
+      const [s] = await db
+        .select({ accountId: poppySessions.accountId })
+        .from(poppySessions)
+        .where(and(eq(poppySessions.clientId, c.clientId), eq(poppySessions.sid, c.sid)))
+      if (s?.accountId !== accountId) throw new ApiError('session_ended', 'this Session used another account; start a new Session')
+    }
+    session.accountId = accountId
+  }
+  await db
+    .insert(agentIdentities)
+    .values({ accountId, clientId: c.clientId, poppyUserId: c.userId, agentId: c.agentId ?? null, firstSeenAt: now, lastSeenAt: now })
+    .onConflictDoUpdate({
+      target: [agentIdentities.accountId, agentIdentities.clientId, agentIdentities.poppyUserId],
+      set: { lastSeenAt: now, agentId: c.agentId ?? null },
+      setWhere: lt(agentIdentities.lastSeenAt, new Date((nowSec - LAST_SEEN_RESOLUTION_SEC) * 1000)),
+    })
 }
 
 export interface SessionClaims {

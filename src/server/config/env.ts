@@ -92,6 +92,10 @@ const schema = z.object({
   GAS_ESTIMATE_WEI: z.coerce.bigint().nonnegative().optional(),
 
   CRON_SECRET: z.string().min(32).optional(),
+  PRIVY_SIGNER_ROTATION_PUBLIC_KEY: nonEmpty.optional(),
+  // Test mode only (refused in production above): fake sign-in and fake wallet (design §13.1).
+  AUTH_PROVIDER: z.enum(['privy', 'fake']).default('privy'),
+  WALLET_PROVIDER: z.enum(['privy', 'fake']).default('privy'),
   // Test mode only (refused in production above): JSON object mapping client metadata / jwks URLs
   // to local fixture files (design §13.2 level 2).
   POPPY_TEST_CLIENT_OVERRIDES: z

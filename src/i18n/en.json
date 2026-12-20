@@ -4,7 +4,8 @@
     "description": "Testnet quests your personal agent does for you"
   },
   "nav": {
-    "language": "Language"
+    "language": "Language",
+    "me": "My account"
   },
   "home": {
     "title": "agent-quest",
@@ -15,5 +16,67 @@
   "notFound": {
     "title": "Page not found",
     "home": "Home"
+  },
+  "auth": {
+    "signInGoogle": "Sign in with Google",
+    "signInTest": "Sign in as a test user",
+    "testUserName": "Test user name",
+    "signingIn": "Signing in…",
+    "signedInAs": "Signed in as",
+    "signOut": "Sign out",
+    "signInFailed": "Sign-in failed. Please try again."
+  },
+  "scopes": {
+    "quests:read": "See your quest progress and the results of quests you joined, including transaction links.",
+    "quests:execute": "Join quests for you. It sends a fixed testnet transaction from your agent-quest wallet for each quest; the service pays the gas. A sent transaction cannot be undone.",
+    "profile:read": "See your wallet address, point balance and history, and your referral code.",
+    "profile:write": "Apply a friend's referral code to your account, once, right after sign-up."
+  },
+  "consent": {
+    "title": "{name} wants to connect to your agent-quest account",
+    "unnamedAgent": "An agent with no name",
+    "agentAddress": "Agent address",
+    "warning": "Continue only if you just asked {name} to do this yourself.",
+    "signInFirst": "Sign in to continue.",
+    "scopesTitle": "Access to allow",
+    "scopesHelp": "Untick anything you do not want to allow.",
+    "irreversible": "cannot be undone",
+    "personalData": "includes personal data",
+    "previouslyGranted": "allowed before",
+    "approve": "Connect",
+    "decline": "Decline",
+    "working": "Working…",
+    "expired": "This request expired or was already answered. Go back to your agent and try again.",
+    "walletNotReady": "Your wallet is not ready yet. Please try again in a moment.",
+    "delegationRequired": "You need to agree to the signing delegation to sign up.",
+    "rateLimited": "Too many requests. Please try again later.",
+    "failed": "Something went wrong. Please try again.",
+    "account": "Account to connect"
+  },
+  "delegation": {
+    "title": "Signing delegation (once, at sign-up)",
+    "text": "agent-quest signs with your wallet when it calls the fixed quest contracts (badge, mock DEX) on the Base Sepolia testnet. No assets move (value 0), and the wallet provider's policy blocks other contracts, chains and message signing. Withdrawing in settings removes it.",
+    "agree": "I agree"
+  },
+  "signup": {
+    "title": "Sign up for agent-quest",
+    "lead": "Sign in with Google and agree to the signing delegation to finish.",
+    "create": "Sign up"
+  },
+  "me": {
+    "title": "My account",
+    "wallet": "Wallet address (Base Sepolia)",
+    "points": "Points",
+    "pointsNote": "Points are for the leaderboard only and have no cash value.",
+    "agents": "Connected agents"
+  },
+  "agents": {
+    "title": "Connected agents",
+    "empty": "No agents are connected.",
+    "scopes": "Allowed access",
+    "lastUsed": "Last used",
+    "never": "not used yet",
+    "confirm": "Once disconnected, this agent cannot use your account until it signs in again",
+    "disconnect": "Disconnect"
   }
 }

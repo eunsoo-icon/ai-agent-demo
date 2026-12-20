@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
+import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import { LanguageSwitcher } from '@/components/LanguageSwitcher'
@@ -30,8 +31,13 @@ export default async function RootLayout({ children, params }: LayoutProps<'/[la
     <html lang={lang} className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">
         <header className="mx-auto flex w-full max-w-2xl items-center justify-between px-6 pt-6">
-          <span className="font-semibold">agent-quest</span>
-          <LanguageSwitcher current={lang} label={dict.nav.language} />
+          <Link href={`/${lang}`} className="font-semibold">
+            agent-quest
+          </Link>
+          <nav className="flex items-center gap-4 text-sm">
+            <Link href={`/${lang}/me`}>{dict.nav.me}</Link>
+            <LanguageSwitcher current={lang} label={dict.nav.language} />
+          </nav>
         </header>
         {children}
       </body>

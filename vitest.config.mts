@@ -14,7 +14,7 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
-    exclude: ['test/live/**', 'node_modules/**', 'contracts/**'],
+    exclude: ['test/live/**', 'test/e2e/**', 'node_modules/**', 'contracts/**'],
     environment: 'node',
   },
 })

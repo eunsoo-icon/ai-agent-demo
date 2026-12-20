@@ -16,6 +16,8 @@ export interface ClientDocument {
   clientName?: string
   logoUri?: string
   jwksUri: string
+  /** Raw `redirect_uris` entries; the authorization server validates them (spec §4.1). */
+  redirectUris: string[]
   keys: JWK[]
 }
 
@@ -57,6 +59,7 @@ export class AgentKeyResolver {
       clientName: asString(m.client_name),
       logoUri: asString(m.logo_uri),
       jwksUri,
+      redirectUris: Array.isArray(m.redirect_uris) ? m.redirect_uris.filter((u): u is string => typeof u === 'string') : [],
       keys: jwks.keys,
     }
     return { doc, expiresAt: this.nowSec() + Math.min(meta.maxAgeSec, jwks.maxAgeSec) }

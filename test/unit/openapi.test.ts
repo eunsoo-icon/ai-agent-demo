@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { buildOpenApi } from '@/server/api/openapi'
+import { buildPoppyJson } from '@/server/poppy/discovery'
 
 // OpenAPI 1st version (FR-INT-03; design §10.1).
 
@@ -30,8 +31,23 @@ describe('buildOpenApi', () => {
     expect(spec.servers).toEqual([{ url: 'https://quest.example/api/v1' }])
   })
 
-  it('documents the signed-out endpoints', () => {
-    expect(Object.keys(spec.paths).sort()).toEqual(['/quests', '/quests/{questId}'])
+  it('documents the quest and account endpoints', () => {
+    expect(Object.keys(spec.paths).sort()).toEqual(['/me', '/quests', '/quests/{questId}'])
+  })
+
+  it('has the poppyOAuth scheme with the same scope texts as poppy.json (spec §4.7)', () => {
+    const flow = spec.components.securitySchemes.poppyOAuth.flows.authorizationCode
+    expect(flow.authorizationUrl).toBe('https://quest.example/oauth/authorize')
+    expect(flow.tokenUrl).toBe('https://quest.example/oauth/token')
+    expect(flow.scopes).toEqual(buildPoppyJson('https://quest.example').auth.scopes)
+  })
+
+  it('names the scope each operation needs', () => {
+    expect(spec.paths['/me'].get.security).toEqual([{ poppyOAuth: ['profile:read'] }])
+    // Quests work signed out too; a token adds my_status.
+    expect(spec.paths['/quests'].get.security).toEqual([{}, { poppyOAuth: ['quests:read'] }])
+    const quest = spec.components.schemas.Quest as { properties: Record<string, unknown> }
+    expect(quest.properties).toHaveProperty('my_status')
   })
 
   it('resolves every $ref', () => {

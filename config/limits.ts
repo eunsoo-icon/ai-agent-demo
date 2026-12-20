@@ -21,8 +21,15 @@ export const LIMITS = {
   verifiedPerClientUser: { name: 'agent-user', limit: 120, windowSec: MINUTE },
   /** New Poppy Sessions per agent. */
   newSessionsPerClient: { name: 'agent-sessions', limit: 300, windowSec: MINUTE },
-  // Later phases (P3+): account API calls, participation requests, sponsored executions,
-  // authorization requests, token endpoint, new accounts, feedback.
+  /** Authorization requests created, per network address. */
+  authorizePerIp: { name: 'authorize', limit: 30, windowSec: HOUR },
+  /** Token and revocation endpoint calls per agent (after client authentication). */
+  tokenPerClient: { name: 'token', limit: 60, windowSec: MINUTE },
+  /** New accounts per network address, per agent, and in total. */
+  newAccountsPerIp: { name: 'signup-ip', limit: 3, windowSec: DAY },
+  newAccountsPerClient: { name: 'signup-agent', limit: 200, windowSec: DAY },
+  newAccountsTotal: { name: 'signup', limit: 500, windowSec: DAY },
+  /** Agent API calls per account (signed-in requests). */
   accountApiPerAccount: { name: 'account', limit: 120, windowSec: MINUTE },
   participationsPerAccount: { name: 'participations', limit: 10, windowSec: HOUR },
   sponsoredPerAccount: { name: 'sponsored', limit: 5, windowSec: DAY },
