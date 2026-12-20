@@ -40,3 +40,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# live spike output (ids and statuses, regenerated per run)
+/test/live/spike/results/

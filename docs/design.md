@@ -4,7 +4,7 @@
 |---|---|
 | 버전 | v1.1 (2026-12-20) |
 | 상태 | 확정 (2026-12-20). §16.4 질문 Q-01~Q-12 결정 반영 |
-| 기준 문서 | `docs/requirements.md` v1.1 (확정본, 결정 내역 §11) |
+| 기준 문서 | `docs/requirements.md` v1.2 (확정본, 결정 내역 §11) |
 | 근거 규격 | Poppy 1.0 원문 https://personalagentprotocol.org/docs/1.0/spec (이하 "규격 §n"), Operations 확장 v3 원문 https://personalagentprotocol.org/docs/1.0/extensions/operations (이하 "Ops §n"), 같은 사이트의 가이드 https://personalagentprotocol.org/docs/1.0/guides (비규범, 이하 "가이드: 절 제목") |
 | 지갑 근거 | Privy 문서 https://docs.privy.io , Web3Auth(MetaMask Embedded Wallets) 문서 https://docs.metamask.io/embedded-wallets/ |
 | 대체 문서 | 요구사항 확정 전 설계 초안 v0.1 (2026-12-18). 재료로 쓴 부분과 버린 부분은 §16.2 |
@@ -52,7 +52,7 @@
 | FR-ACC-05 | 탈퇴, 원장 익명화 보존 | §4.4 |
 | FR-WAL-01 | 외부 지갑 서비스로 EVM 지갑 자동 생성, 개인키 비보관 | §5.1, §5.2 |
 | FR-WAL-02 | 동의 기반 서버 위임 서명 | §5.4 |
-| FR-WAL-03 | 허용 컨트랙트·체인·value 0, 지갑 서비스가 강제 | §5.3 |
+| FR-WAL-03 | 허용 컨트랙트·체인은 지갑 서비스가, value 0 은 payable 없는 허용 컨트랙트가 강제 | §5.3, §6.2 |
 | FR-WAL-04 | 가스 대납 | §5.5 |
 | FR-WAL-05 | 지갑 직접 사용·내보내기 | §5.6 |
 | FR-QST-01 | 비로그인 퀘스트 목록 | §10.3 `GET /quests` |
@@ -217,7 +217,7 @@ agent-quest/
 ├── config/
 │   ├── quests.ts                  # 운영자 퀘스트 정의 (FR-OPS-01, 커밋됨)
 │   ├── limits.ts                  # 시빌 한도 초기값 (§11.2)
-│   └── privy-policy.json          # signer 정책 원본 (§5.3, 원격과 일치 검사)
+│   └── privy-policy.ts            # signer 정책 원본 buildSignerPolicy() (§5.3, 원격과 일치 검사)
 ├── contracts/                     # Foundry 프로젝트
 │   ├── src/AgentQuestBadge.sol
 │   ├── src/MockPartnerDex.sol
@@ -705,54 +705,31 @@ sequenceDiagram
 
 ### 5.3 정책 정의 (FR-WAL-03)
 
-원본은 `config/privy-policy.json` 에 두고, `scripts/privy-setup.ts` 가 생성·비교한다. 원격 정책과 파일이 다르면 실연동 테스트와 운영 점검이 실패한다.
+원본은 `config/privy-policy.ts` 의 `buildSignerPolicy()` 다. P1 검증 스크립트가 이것으로 정책을 만들고(owner = 정책 관리자 key quorum), 원격 정책과 규칙을 비교한다. 운영용 `scripts/privy-setup.ts`(P3)도 같은 함수를 쓴다.
 
-```json
-{
-  "version": "1.0",
-  "name": "agent-quest-signer-v1",
-  "chain_type": "ethereum",
-  "owner_id": "<POLICY_ADMIN_KEY_QUORUM_ID>",
-  "rules": [
-    {
-      "name": "badge-mint-base-sepolia",
-      "method": "eth_sendTransaction",
-      "action": "ALLOW",
-      "conditions": [
-        { "field_source": "ethereum_transaction", "field": "chain_id", "operator": "eq", "value": "84532" },
-        { "field_source": "ethereum_transaction", "field": "to", "operator": "eq", "value": "<BADGE_ADDRESS>" },
-        { "field_source": "ethereum_transaction", "field": "value", "operator": "lte", "value": "0" },
-        { "field_source": "ethereum_calldata", "field": "function_name", "operator": "eq", "value": "mint",
-          "abi": [{ "type": "function", "name": "mint", "inputs": [], "outputs": [], "stateMutability": "nonpayable" }] }
-      ]
-    },
-    {
-      "name": "mock-dex-swap-base-sepolia",
-      "method": "eth_sendTransaction",
-      "action": "ALLOW",
-      "conditions": [
-        { "field_source": "ethereum_transaction", "field": "chain_id", "operator": "eq", "value": "84532" },
-        { "field_source": "ethereum_transaction", "field": "to", "operator": "eq", "value": "<MOCK_DEX_ADDRESS>" },
-        { "field_source": "ethereum_transaction", "field": "value", "operator": "lte", "value": "0" },
-        { "field_source": "ethereum_calldata", "field": "demoSwap.amountIn", "operator": "lte", "value": "100000000000000000000",
-          "abi": [{ "type": "function", "name": "demoSwap", "inputs": [{ "name": "amountIn", "type": "uint256" }], "outputs": [], "stateMutability": "nonpayable" }] }
-      ]
-    }
-  ]
-}
-```
+| 규칙 (모두 `eth_sendTransaction`, ALLOW) | 조건 |
+|---|---|
+| `badge-mint-base-sepolia` | `chain_id` eq `84532`, `to` eq Badge 주소, `value` lte `0`(효력 없음, 아래), calldata 길이 eq `4` |
+| `mock-dex-swap-base-sepolia` | `chain_id` eq `84532`, `to` eq MockPartnerDex 주소, `value` lte `0`(효력 없음), calldata 길이 eq `36`, `demoSwap.amountIn` lte `100e18`(ABI 디코딩) |
+
+- 함수 고정: Privy 에는 문서화된 "함수 이름" 필드가 없다. `mint()` 는 calldata 길이 4(선택자만)로 고정한다. Badge 의 다른 상태 변경 함수는 모두 인자가 있어 길이가 달라 어느 규칙에도 맞지 않는다. `demoSwap` 은 길이 36과 ABI 디코딩 조건으로 고정한다.
+- **P1 실측 (2026-12-20)**: 컨트랙트 배포 후 아래 요청은 `400 policy_violation` 으로 거부됐다 (T-02-a). 허용 목록 밖 주소, 다른 체인(Ethereum Sepolia), Badge `setApprovalForAll`, `personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `eth_sign7702Authorization`. 같은 idempotency key 로 다시 보내도 결과가 같았다.
+- Privy 는 정책보다 시뮬레이션을 먼저 돌린다. 대상 컨트랙트가 revert 하는 요청(Badge `transferFrom`, demoSwap 금액 상한 초과, DEX 주소로 `mint`)은 정책 판단 전에 `execution reverted` 로 막힌다. 컨트랙트가 없던 배포 전에는 같은 요청이 `policy_violation` 이었다. 그래서 T-02-a 는 "정책 거부" 와 "시뮬레이션 거부" 를 나눠 판정하고, 정책 쪽 함수 고정은 시뮬레이션이 성공하는 요청(`setApprovalForAll`)으로 본다.
+- **P1 실측: `value` 조건은 효력이 없다.** `value` 가 `lte "0"`, `eq "0"`, `eq "0x0"`, `lt "1"` 인 ALLOW 조건은 모두 value 1 wei 와 1 ETH 요청을 통과시켰다. `gt "0"` 은 ALLOW 조건으로는 의도대로 평가됐지만, 같은 조건의 DENY 규칙은 value 가 있는 요청을 막지 못했다. 정책을 갱신하고 20초를 기다린 뒤 원격 정책을 다시 읽어 확인했으므로 반영 지연 때문은 아니다. 그래서 **"자산 이동 없음" 은 지갑 정책이 아니라 컨트랙트로 강제한다.** 허용 목록의 두 컨트랙트는 payable 함수, 소유자, 업그레이드 경로가 모두 없어서 value 가 붙은 호출은 되돌려진다 (forge `test_rejectsValue`). `to` 허용 목록은 정책이 강제하므로, 서버 코드에 버그가 있어도 value 를 받을 수 있는 다른 주소로는 보낼 수 없다. 조건은 Privy 가 평가기를 고치면 효력이 생기도록 남겨 두되, 이 조건에 기대지 않는다. requirements v1.2 FR-WAL-03 이 이 방식을 요구사항으로 반영했다 (§16.3 U-02).
+
 
 - 규칙이 없는 메서드(`personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `exportPrivateKey` 등)는 모두 거부된다 (Privy "Policies overview": "If a policy is set on a wallet, the policy must include a rule for any RPC methods ... that the wallet intends to use").
-- Privy 의 문자열 비교는 대소문자를 구분한다. 컨트랙트 주소는 정책과 요청 모두 EIP-55 체크섬 형식으로 통일한다. 실제 비교 형식은 U-02 로 검증한다.
-- `value` 조건은 요청에 항상 `"0x0"` 을 넣는 것을 전제로 한다. 값이 빠진 요청의 평가 방식은 미확인 (U-02).
-- 가스 대납이 EIP-7702 위임 서명(`eth_sign7702Authorization`)을 signer 에게 요구하는지 미확인이다 (U-01). 요구하면 `ethereum_7702_authorization.contract` 를 Privy 가 쓰는 구현 컨트랙트 주소로 고정한 ALLOW 규칙을 추가한다.
+- 컨트랙트 주소는 정책과 요청 모두 EIP-55 체크섬 형식으로 통일한다. 소문자 `to` 요청도 Privy 가 체크섬으로 정규화해 정책을 통과했다 (U-02, P1 확인). 그래도 서버 템플릿은 체크섬으로 보낸다.
+- 요청에는 항상 `value: "0x0"` 을 넣는다. 값이 빠진 요청도 통과했지만(P1 확인) 명시하는 쪽을 고정한다.
+- Privy 는 가스 대납 요청이면 정책보다 대납 설정을 먼저 검사한다. 대납이 꺼져 있으면 정책과 관계없이 `400 invalid_data` ("Gas sponsorship is not enabled.") 가 온다. 그래서 거부 검증은 대납 없이 보내 정책 판단만 따로 본다.
+- 가스 대납에 EIP-7702 위임 서명 허용 규칙은 필요 없다 (U-01, P1 확인). signer 정책에 `eth_sign7702Authorization` 규칙이 없는데도 대납 실행이 성공했다. 반대로 signer 가 직접 `eth_sign7702Authorization` 를 요청하면 정책이 거부한다.
 
 ### 5.4 서명 위임 동의와 signer 추가 (FR-WAL-02, FR-INT-10)
 
 - 위임 동의는 **계정 단위, 가입 시 1회**다. 동의 화면 문구(한국어 예): "agent-quest 가 Base Sepolia 테스트넷에서 정해진 퀘스트 컨트랙트(배지, 모의 DEX)를 호출할 때 내 지갑으로 서명합니다. 자산은 이동하지 않고(value 0), 다른 컨트랙트·체인·메시지 서명은 지갑 서비스 정책이 막습니다. 설정에서 탈퇴하면 해제됩니다."
 - 에이전트 sign-in 동의 화면은 위 위임 동의와 에이전트 scope 동의를 한 화면에서 받는다 (D-07 "온체인 실행 권한도 이때 한 번에 동의").
 - 클라이언트에서 `addSigners({ address, signers: [{ signerId: PRIVY_SIGNER_ID, policyIds: [PRIVY_POLICY_ID] }] })` 를 호출한다.
-- **서버 확인 (필수)**: Privy 문서상 `policyIds` 는 선택값이고 비우면 "no policies will apply to the signers requests" 다. 클라이언트 버그로 정책 없는 signer 가 붙으면 NFR-SEC-02 가 깨진다. 그래서 서버는 승인 처리 전에 Privy API 로 지갑을 조회해 우리 signer 의 정책 목록이 정확히 `[PRIVY_POLICY_ID]` 인지 확인하고, 아니면 계정을 만들지 않는다. 실행기도 실행 직전에 같은 확인을 한다(결과를 계정 행에 10분 캐시). 응답 필드 이름은 U-08 로 확인한다.
+- **서버 확인 (필수)**: Privy 문서상 `policyIds` 는 선택값이고 비우면 "no policies will apply to the signers requests" 다. 클라이언트 버그로 정책 없는 signer 가 붙으면 NFR-SEC-02 가 깨진다. 그래서 서버는 승인 처리 전에 Privy API 로 지갑을 조회해 우리 signer 의 정책 목록이 정확히 `[PRIVY_POLICY_ID]` 인지 확인하고, 아니면 계정을 만들지 않는다. 실행기도 실행 직전에 같은 확인을 한다(결과를 계정 행에 10분 캐시). 확인할 필드는 지갑 조회 응답의 `additional_signers[].override_policy_ids` 다 (U-08, P1 확인).
 - 정책 없는 signer 가 발견되면: 실행을 멈추고(`wallet_not_ready`), 감사 로그 `wallet.signer_policy_mismatch` 와 경고 로그를 남기고, 다음 웹 로그인 때 signer 를 재설정하게 한다.
 
 ### 5.5 가스 대납 (FR-WAL-04)
@@ -881,8 +858,8 @@ stateDiagram-v2
 
 1. Privy `GET /v1/transactions/{transaction_id}` 로 상태와 `transaction_hash` 를 얻는다. 상태 값은 `broadcasted | confirmed | execution_reverted | failed | replaced | pending | provider_error` 다 (Privy 거래 조회 문서).
 2. 해시가 있으면 viem 으로 Base Sepolia receipt 를 직접 조회한다. Privy 상태만으로 완료 처리하지 않는다 (K-07).
-3. receipt 에서 EntryPoint 의 `UserOperationEvent(userOpHash, sender, paymaster, nonce, success, actualGasCost, actualGasUsed)` 중 우리 `user_operation_hash` 와 같은 것을 찾아 `success == true`, `sender == 사용자 지갑` 을 확인한다. 번들 트랜잭션 자체는 성공해도 이 값이 false 일 수 있다. EntryPoint 버전과 주소는 U-04 로 확인한다.
-4. 같은 receipt 에서 허용 컨트랙트 주소가 낸 대상 이벤트(`BadgeMinted.to == 지갑` 또는 `Swap.user == 지갑`)를 확인한다. 7702 위임 실행에서 `msg.sender` 가 사용자 EOA 인지도 U-03 으로 확인한다.
+3. receipt 에서 EntryPoint 의 `UserOperationEvent(userOpHash, sender, paymaster, nonce, success, actualGasCost, actualGasUsed)` 중 우리 `user_operation_hash` 와 같은 것을 찾아 `success == true`, `sender == 사용자 지갑` 을 확인한다. 번들 트랜잭션 자체는 성공해도 이 값이 false 일 수 있다. EntryPoint 는 v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032` 이다 (U-04, P1 확인).
+4. 같은 receipt 에서 허용 컨트랙트 주소가 낸 대상 이벤트(`BadgeMinted.to == 지갑` 또는 `Swap.user == 지갑`)를 확인한다. 7702 대납 실행에서 대상 컨트랙트가 보는 `msg.sender` 는 사용자 지갑 EOA 다 (U-03, P1 확인).
 5. 확인 블록 수는 `REQUIRED_CONFIRMATIONS` (기본 1, 테스트넷 L2).
 6. 성공이면 하나의 DB 트랜잭션에서 `confirmed`, 원장 기록, 보상 예약 → 지급 이동, 가스 비용 누적, 추천 보상 검사(§7.2), 감사 로그를 처리한다.
 
@@ -904,7 +881,7 @@ RETURNING id;
 
 **가스 예산**:
 
-- 비용 측정: 확정된 참여마다 `UserOperationEvent.actualGasCost` (wei) 를 `participations.gas_cost_wei` 에 남기고 퀘스트와 전체 합계에 더한다. Privy 의 `gas_credits_charged` 는 테스트넷에서 항상 "0" 이라 예산 지표로 쓸 수 없다 (Privy "Query gas spend").
+- 비용 측정: 확정된 참여마다 `UserOperationEvent.actualGasUsed × 번들 receipt 의 effectiveGasPrice` (wei) 를 `participations.gas_cost_wei` 에 남기고 퀘스트와 전체 합계에 더한다. **P1 실측**: Privy(Alchemy) 대납에서는 `paymaster` 가 0 주소이고 `actualGasCost` 가 항상 0 이라 그대로 쓸 수 없다. 번들 트랜잭션 하나에 여러 UserOperation 이 들어갈 수 있으므로 번들 전체 gasUsed 가 아니라 우리 UserOperation 의 `actualGasUsed` 를 쓴다. Privy 의 `gas_credits_charged` 도 테스트넷에서 "0" 이다 (Privy "Query gas spend", P1 확인).
 - 사전 차단: 제출 전에 `spent + pending_count × GAS_ESTIMATE_WEI ≤ budget` 을 확인한다. 넘으면 `409 gas_budget_exhausted`.
 - 자동 중지: 확정 처리 후 누적이 예산 이상이면 퀘스트를 `paused`(사유 `gas_budget`)로 바꾸고, 전체 예산(`settings.global_gas_budget_wei`)을 넘으면 모든 온체인 퀘스트를 중지한다. 경고 로그 `[gas] budget exceeded, quest paused` 와 감사 로그를 남긴다.
 - 보조 한도: 계정당 하루 스폰서 실행 5회 (§11.2).
@@ -1551,7 +1528,7 @@ Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 S
 | ID | 대응 | 검증 테스트 (모두 자동, 레벨은 §13.1) |
 |---|---|---|
 | NFR-SEC-01 임의 트랜잭션 경로 없음 | 실행 입력은 `(accountId, questId)` 뿐, 본문 strict 검증, 템플릿 고정 (§6.2), Privy 지갑 클라이언트 import 는 실행기 한 파일로 제한, 서버에 LLM 없음 | T-01-a 템플릿 레지스트리 테스트: 모든 템플릿의 `to` 가 허용 목록, `value=0x0`, `chainId=84532`. T-01-b 속성 기반 테스트: 임의 JSON 본문·헤더로 POST 해도 실행기에 전달되는 tx 가 템플릿 출력과 바이트 단위로 같거나 400. T-01-c 아키텍처 테스트: ESLint 규칙 위반 파일이 0개 (규칙을 끄면 실패하는지 확인). T-01-d 퀘스트 설명에 주입 문구를 넣어도 tx 가 같다 |
-| NFR-SEC-02 지갑 정책 강제 | Privy 정책 기본 거부 + 허용 목록 (§5.3), 정책 owner 분리 (§5.2), signer 정책 연결 서버 확인 (§5.4) | T-02-a (live) 테스트 스크립트가 앱 코드를 거치지 않고 우리 signer 키로 Privy API 를 직접 호출해 허용 밖 주소, value > 0, 다른 체인, 다른 함수, `personal_sign` 을 요청하면 Privy 가 거부한다. 앱의 템플릿 검사가 없는 상황, 즉 "서버 코드가 틀린 경우" 를 재현한다. T-02-b (live) 원격 정책이 `config/privy-policy.json` 과 같다. T-02-c (live) 앱 시크릿 + signer 키만으로 정책 수정 시도가 거부된다. T-02-d (integration) signer 정책 목록이 다르면 계정 생성과 실행이 거부된다 |
+| NFR-SEC-02 지갑 정책 강제 | Privy 정책 기본 거부 + 허용 목록 (§5.3), 정책 owner 분리 (§5.2), signer 정책 연결 서버 확인 (§5.4) | T-02-a (live) 테스트 스크립트가 앱 코드를 거치지 않고 우리 signer 키로 Privy API 를 직접 호출해 허용 밖 주소, value > 0, 다른 체인, 다른 함수, `personal_sign` 을 요청하면 Privy 가 거부한다. 다른 함수는 시뮬레이션이 성공하는 호출(`setApprovalForAll`)로 정책 거부를 보고, revert 하는 호출은 시뮬레이션 거부(`execution reverted`)도 통과로 친다(§5.3). 단 value > 0 은 Privy 가 막지 못하므로(§5.3) forge `test_rejectsValue` 와 배포 후 실연동 revert 확인으로 대신 검증한다. 앱의 템플릿 검사가 없는 상황, 즉 "서버 코드가 틀린 경우" 를 재현한다. T-02-b (live) 원격 정책이 `config/privy-policy.ts` 의 `buildSignerPolicy()` 결과와 같다. T-02-c (live) 앱 시크릿 + signer 키만으로 정책 수정 시도가 거부된다. T-02-d (integration) signer 정책 목록이 다르면 계정 생성과 실행이 거부된다 |
 | NFR-SEC-03 비밀값 비보관·교체 | 비밀값은 Vercel 환경변수와 운영자 비밀번호 관리자에만, `.env*` gitignore (시제품 유지), 교체 절차 (§12.5) | T-03-a 저장소 스캔 테스트: PEM 블록, 64자리 hex 개인키, `PRIVY_APP_SECRET` 형태 문자열이 추적 파일에 없다 (테스트 픽스처 디렉토리 제외, 픽스처는 테스트 전용 키임을 이름으로 표시). T-03-b 부팅 시 env 검증: 운영 환경에서 테스트 모드 변수가 있으면 기동 실패. T-03-c 로그 마스킹: `Authorization`, `Poppy-Session`, `Cookie`, 토큰 패턴이 로그에 남지 않는다 |
 | NFR-SEC-04 시빌 한도 | §11.2 | T-04-a 각 한도 키별로 한도+1 번째 요청이 429 와 정수 `Retry-After` 를 받는다. T-04-b 서명 검증 전 요청은 client_id 카운터를 올리지 않는다 (가이드: Rate limits). T-04-c 추천인 상한, 퀘스트 보상 한도, 계정당 일일 실행 한도. T-04-d 같은 Google subject 로 탈퇴 후 재가입하면 가입 보상이 없고 추천 귀속이 거부된다. `withdrawn_identities` 스키마에 다른 테이블을 가리키는 컬럼이 없다 |
 | NFR-SEC-05 리플레이 방지 | §11.3 | T-05-a 같은 Session JWT 재전송 → `invalid_session` (시제품 테스트를 DB 저장소로 옮김, 두 인스턴스를 흉내 낸 두 검증기에서도 거부). T-05-b assertion jti 재사용 → `invalid_client`. T-05-c 인가 코드 재사용 → `invalid_grant` + grant 폐기. T-05-d 회전된 refresh token 재사용 → grant 폐기. T-05-e 웹훅 event_id 중복 무시, 서명 불일치·오래된 타임스탬프 거부 |
@@ -1689,8 +1666,8 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | `PRIVY_WEBHOOK_SECRET` | 예 | svix 서명 검증 |
 | `CHAIN_ID` | 아니오 | `84532` 고정 (다른 값이면 기동 실패) |
 | `RPC_URL`, `RPC_URL_FALLBACK` | 키가 있으면 예 | Base Sepolia RPC |
-| `BADGE_CONTRACT_ADDRESS`, `MOCK_DEX_CONTRACT_ADDRESS` | 아니오 | 허용 컨트랙트 |
-| `ENTRYPOINT_ADDRESS` | 아니오 | UserOperationEvent 확인 (U-04) |
+| `BADGE_CONTRACT_ADDRESS`, `MOCK_DEX_CONTRACT_ADDRESS` | 아니오 | 허용 컨트랙트. Base Sepolia 배포 주소는 §15 P1 진행 상황 |
+| `ENTRYPOINT_ADDRESS` | 아니오 | UserOperationEvent 확인. Base Sepolia 대납은 v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032` (U-04) |
 | `GAS_ESTIMATE_WEI` | 아니오 | 사전 차단용 1회 추정치 |
 | `CRON_SECRET` | 예 | cron 엔드포인트 인증 |
 | `IDENTITY_HMAC_KEYS` | 예 | 재가입 확인용 HMAC 키 목록 `버전:base64키,…` (§4.5) |
@@ -1827,6 +1804,19 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 
 FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다. 우선순위가 Could 라서 표에서는 P6 에 두었다.
 
+**P1 진행 상황 (2026-12-20)**
+
+| 항목 | 상태 |
+|---|---|
+| DB 스키마 5테이블, 원장 append-only 트리거, PGlite 테스트 | 완료 |
+| env 검증, 로거 | 완료 |
+| 컨트랙트, forge 테스트, Base Sepolia 배포 | 완료. `AgentQuestBadge` `0x0e6F2184519c778FF9B16694532d6b5156ba27ce`, `MockPartnerDex` `0x3c02E38B5D44311fC90c3F9723e8e42482a0cea1` |
+| Privy 검증 `pnpm spike:privy setup·inspect·deny·guard` | 완료. U-08 확인, U-02 일부 확인(§5.3 value 조건 무효), T-02-a 원형, T-02-b(원격 정책 = 설정), T-02-c(앱 시크릿·signer 키로 정책 수정 불가, owner 키만 가능) 확인. 실제 컨트랙트가 있으면 Privy 는 정책보다 시뮬레이션을 먼저 돌려 revert 하는 요청(`transferFrom`, 상한 초과 swap, DEX 주소로 mint)을 정책 판단 전에 막는다. 정책의 함수 고정은 시뮬레이션이 성공하는 `setApprovalForAll` 거부로 따로 확인했다 |
+| Privy 검증 `allow` (대납 실행, receipt, U-01·U-03·U-04) | 완료. 대납 mint 1건, swap 2건 확정. U-01·U-03·U-04 확인, U-02 나머지 확인(value 생략 허용, 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용). 가스 비용 측정 방식 변경(§6.6) |
+| 웹훅(U-07), key quorum 교체(U-17) | 대기. 웹훅은 공개 URL 이 필요해 P6 로 미룰 수 있다 |
+
+로컬 실행 메모: 이 개발 머신은 WARP 가 TLS 를 재서명하므로 Node 에서 Privy·RPC 를 부를 때 `NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem"` 가 필요하다. 설정하지 않으면 SDK 는 "Connection error." 만 낸다.
+
 ---
 
 ## 16. 원문 대조, 미확인 사항, 질문
@@ -1880,14 +1870,14 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 
 | ID | 미확인 내용 | 확인 방법 | 틀렸을 때의 대안 |
 |---|---|---|---|
-| U-01 | 네이티브 가스 대납(EIP-7702)이 signer 에게 `eth_sign7702Authorization` 정책 허용을 요구하는지 | P1 Privy 검증 | 요구하면 `ethereum_7702_authorization.contract` 를 Privy 구현 컨트랙트로 고정한 ALLOW 규칙 추가. 대납과 정책이 함께 안 되면 Privy 스마트 지갑(4337) 방식 또는 자체 relayer(우리 핫월렛이 가스 지불, 사용자 서명은 정책 아래)로 전환 |
-| U-02 | 정책의 `value` 비교 형식(hex/10진)과 값 누락 시 동작, 주소 대소문자 처리 | P1 | `value` 를 항상 `0x0` 으로 보내고, 주소는 `in` 연산자에 체크섬·소문자 둘 다 넣는다 |
-| U-03 | 7702 스폰서 실행에서 대상 컨트랙트의 `msg.sender` 가 사용자 EOA 인지 | P1 | 아니면 이벤트 검증 대상 주소를 Privy 가 쓰는 실행 주소로 바꾸고, Badge 의 주소당 1개 제한 기준도 그에 맞춘다 |
-| U-04 | tx 해시를 얻는 시점, 번들 receipt 안의 `UserOperationEvent`, EntryPoint 버전·주소 | P1 | `UserOperationEvent` 를 쓸 수 없으면 가스 예산을 "스폰서 실행 횟수 × 고정 추정치" 로 측정하고 완료 판정은 대상 이벤트만으로 한다 |
+| U-01 | 네이티브 가스 대납(EIP-7702)이 signer 에게 `eth_sign7702Authorization` 정책 허용을 요구하는지 | P1 Privy 검증 | **확인 (2026-12-20)**: 요구하지 않는다. 7702 규칙 없이 대납 실행 성공 |
+| U-02 | 정책의 `value` 비교 형식(hex/10진)과 값 누락 시 동작, 주소 대소문자 처리 | P1 | **확인 (2026-12-20)**: `value` 조건은 효력이 없다(§5.3). 대안을 적용했다: value 0 은 컨트랙트로 강제한다. value 생략 요청은 허용된다. 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용한다 |
+| U-03 | 7702 스폰서 실행에서 대상 컨트랙트의 `msg.sender` 가 사용자 EOA 인지 | P1 | **확인 (2026-12-20)**: 사용자 EOA 다 (`BadgeMinted.to`, `Swap.user` = 지갑 주소) |
+| U-04 | tx 해시를 얻는 시점, 번들 receipt 안의 `UserOperationEvent`, EntryPoint 버전·주소 | P1 | **확인 (2026-12-20)**: 제출 응답의 `hash` 는 빈 문자열이고 `transaction_id`·`user_operation_hash` 가 온다. `transactions().get` 이 수 초 안에 `confirmed` 와 `transaction_hash` 를 준다. EntryPoint v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032`. `paymaster` 는 0 주소, `actualGasCost` 는 0 이라 가스 비용은 `actualGasUsed × effectiveGasPrice` 로 잰다 (§6.6) |
 | U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인 | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
 | U-06 | Privy idempotency key 보관 기간 | P1 | reference_id 조회를 재시도 전 필수 단계로 두고 있어 영향 작다 |
 | U-07 | 무료 단계 웹훅 제공과 svix 헤더 형식 | P1 | 웹훅 없이 대기·지연 확인·cron 세 경로로 운영하고 GitHub Actions 10분 스케줄을 기본으로 켠다 |
-| U-08 | 지갑 조회 응답에서 signer 별 정책 ID 필드 이름 | P1 | 필드가 없으면 지갑 수준 정책도 같은 정책으로 설정해 이중으로 묶고, 실행 직전 허용 밖 더미 요청이 거부되는지로 정책 부착을 확인 |
+| U-08 | 지갑 조회 응답에서 signer 별 정책 ID 필드 이름 | P1 | **확인 (2026-12-20)**: `additional_signers[].override_policy_ids` (지갑 기본 정책은 `policy_ids`) |
 | U-09 | Privy 신원 토큰의 `linked_accounts` 에 Google 이메일·subject 가 들어 있는지 | P3 | 서버에서 Privy 사용자 API 로 조회 |
 | U-10 | Privy 사용자 삭제 후(지갑 soft delete) 우리 signer 가 그 지갑으로 서명할 수 있는지 | P1 | 탈퇴는 signer 제거 확인 후에만 진행하므로 영향은 제거에 실패한 예외 경우뿐. 그 경우 실행기는 `accounts` 행이 없어 호출 자체가 불가 |
 | U-11 | Agent Skills discovery 0.2.0 제안서 원문 | P6 착수 시 | skill_index 생략 (규격 §9.4 "a Company does not need to publish skills") |

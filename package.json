@@ -13,9 +13,11 @@
     "contracts:deps": "cd contracts && forge install foundry-rs/forge-std@v1.18.0 --no-git",
     "contracts:deploy:dry": "cd contracts && forge script script/Deploy.s.sol",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "spike:privy": "tsx test/live/spike/privy-spike.ts"
   },
   "dependencies": {
+    "@privy-io/node": "^0.43.0",
     "drizzle-orm": "^0.45.4",
     "jose": "^6.3.1",
     "next": "16.5.3",
@@ -23,6 +25,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "^0.0.1",
+    "viem": "^2.58.14",
     "zod": "^4.6.7"
   },
   "devDependencies": {
