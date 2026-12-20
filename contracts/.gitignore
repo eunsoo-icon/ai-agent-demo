@@ -1,0 +1,6 @@
+# Build output
+/out/
+/cache/
+/broadcast/*/31337/
+# forge-std is installed by `pnpm contracts:deps` (pinned tag)
+/lib/

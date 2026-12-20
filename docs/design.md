@@ -1,0 +1,1918 @@
+# agent-quest 설계서
+
+| 항목 | 내용 |
+|---|---|
+| 버전 | v1.1 (2026-12-20) |
+| 상태 | 확정 (2026-12-20). §16.4 질문 Q-01~Q-12 결정 반영 |
+| 기준 문서 | `docs/requirements.md` v1.1 (확정본, 결정 내역 §11) |
+| 근거 규격 | Poppy 1.0 원문 https://personalagentprotocol.org/docs/1.0/spec (이하 "규격 §n"), Operations 확장 v3 원문 https://personalagentprotocol.org/docs/1.0/extensions/operations (이하 "Ops §n"), 같은 사이트의 가이드 https://personalagentprotocol.org/docs/1.0/guides (비규범, 이하 "가이드: 절 제목") |
+| 지갑 근거 | Privy 문서 https://docs.privy.io , Web3Auth(MetaMask Embedded Wallets) 문서 https://docs.metamask.io/embedded-wallets/ |
+| 대체 문서 | 요구사항 확정 전 설계 초안 v0.1 (2026-12-18). 재료로 쓴 부분과 버린 부분은 §16.2 |
+
+> 이 문서는 구현자가 바로 작업을 시작할 수 있는 수준을 목표로 한다. 다만 §16.3 의 미확인 사항은 구현 1단계(§15 P1)의 기술 검증으로 확정한 뒤 이 문서를 갱신한다.
+
+---
+
+## 1. 개요
+
+### 1.1 한 줄 정의와 범위
+
+사용자의 개인 에이전트가 Poppy 표준 경로로 우리 서비스를 발견하고, 사용자가 로그인·동의를 한 번 하면 가입부터 테스트넷 퀘스트 실행, 포인트 확인까지 끝내는 **에이전트 친화형 퀘스트 플랫폼**. 포인트는 리더보드 순위에만 쓰인다 (D-04). 모든 온체인 작업은 Base Sepolia 테스트넷에서만 일어난다 (C-06).
+
+설계 원칙:
+
+1. **에이전트는 "어떤 퀘스트를 할지"만 고른다.** 트랜잭션 내용은 서버의 고정 템플릿이 만든다 (NFR-SEC-01).
+2. **위임 서명의 범위는 지갑 서비스가 강제한다.** 우리 서버 코드가 틀려도 정책 밖의 서명은 나가지 않는다 (NFR-SEC-02).
+3. **상주 프로세스 없이 동작한다.** 모든 작업은 요청, 웹훅, 하루 1회 cron 으로 진행되고, 진행 상태는 DB 에 남는다 (NFR-REL-01, NFR-OPS-01).
+4. **원문 규격을 따른다.** 규격 절 번호를 각 설계 항목에 적는다 (NFR-CMP-01).
+5. **1인 운영에 맞춘 단순함.** 저장소는 Postgres 하나, 외부 서비스는 Privy 와 RPC 뿐이다.
+
+### 1.2 요구사항 추적표
+
+요구사항 문서의 모든 ID 를 이 설계서의 절에 연결한다.
+
+#### 기능 요구사항
+
+| ID | 요약 | 설계 절 |
+|---|---|---|
+| FR-INT-01 | Poppy 발견 문서 게시 | §3.1, §10.2 |
+| FR-INT-02 | 에이전트 신원 검증과 규격 오류 코드 | §3.2, §3.6 |
+| FR-INT-03 | 기계 판독 API 명세, 영어 문서 | §10.1, §10.3, §8.1 (`/docs/agents`) |
+| FR-INT-04 | 에이전트 대리 로그인, 동의 화면 | §3.3, §3.9, §8.4 |
+| FR-INT-05 | 스코프 분리, 온체인 실행은 별도 스코프 | §3.4 |
+| FR-INT-06 | 로그아웃과 토큰 폐기 | §3.5, §10.2 |
+| FR-INT-07 | feedback 엔드포인트 (Could) | §3.7, §10.2 |
+| FR-INT-08 | 브라우저 조작형 에이전트 지원 (Should) | §8.5 |
+| FR-INT-09 | MCP 경로 (Could) | §3.10 (후순위, §15 P6) |
+| FR-INT-10 | 온체인 실행 1회 동의, 건별 승인 없음 | §3.8, §5.4 |
+| FR-ACC-01 | Google 로그인, 첫 로그인 시 자동 생성 | §4.1 |
+| FR-ACC-02 | Google 1개 = 계정 1개 | §4.1 |
+| FR-ACC-03 | 에이전트 사용자 식별자와 계정 연결, 다중 에이전트 | §4.3 |
+| FR-ACC-04 | 연결된 에이전트 조회·해제 | §4.3, §8.2 |
+| FR-ACC-05 | 탈퇴, 원장 익명화 보존 | §4.4 |
+| FR-WAL-01 | 외부 지갑 서비스로 EVM 지갑 자동 생성, 개인키 비보관 | §5.1, §5.2 |
+| FR-WAL-02 | 동의 기반 서버 위임 서명 | §5.4 |
+| FR-WAL-03 | 허용 컨트랙트·체인·value 0, 지갑 서비스가 강제 | §5.3 |
+| FR-WAL-04 | 가스 대납 | §5.5 |
+| FR-WAL-05 | 지갑 직접 사용·내보내기 | §5.6 |
+| FR-QST-01 | 비로그인 퀘스트 목록 | §10.3 `GET /quests` |
+| FR-QST-02 | 내 퀘스트 진행 상태 | §10.3 |
+| FR-QST-03 | 퀘스트별 고정 실행 방식 | §6.2 |
+| FR-QST-04 | 참여 멱등성 | §6.4 |
+| FR-QST-05 | 참여 결과 조회 | §6.3, §10.3 |
+| FR-QST-06 | 퀘스트 상태·기간·총 보상 한도, 자동 차단 | §6.1, §6.6 |
+| FR-QST-07 | MVP 퀘스트 4종, 추천 퀘스트 정의 | §6.1, §7.2 |
+| FR-RWD-01 | append-only 원장 | §7.1, §9 |
+| FR-RWD-02 | 잔액·이력 조회 | §10.3 `GET /me`, `GET /me/points` |
+| FR-RWD-03 | 리더보드 (Should) | §7.3 |
+| FR-RWD-04 | 포인트는 리더보드 전용 | §7.1 |
+| FR-REF-01 | 추천 코드와 추천 프롬프트 | §7.2 |
+| FR-REF-02 | 가입 시점 1회 귀속 | §7.2 |
+| FR-REF-03 | 첫 비가입 퀘스트 완료 시 보상, 자기 추천 금지, 상한 | §7.2 |
+| FR-OPS-01 | 퀘스트 등록·수정·중지 (설정 파일·스크립트) | §6.1, §12.3 |
+| FR-OPS-02 | 에이전트별·사용자별 요청량과 실패율 (Should) | §12.3 |
+| FR-OPS-03 | 사유를 남긴 포인트 조정 (Should) | §12.3 |
+| FR-OPS-04 | 가스 누적액, 예산 초과 시 자동 중지 | §6.6, §12.3 |
+| FR-PTN-01 | 모의 파트너 퀘스트 | §6.1, §6.2 |
+| FR-WEB-01 | 한·영 지원, 언어 버튼 | §8.3 |
+| FR-WEB-02 | 첫 방문 한국어, 선택 유지 | §8.3 |
+
+#### 비기능 요구사항
+
+| ID | 요약 | 설계 절 |
+|---|---|---|
+| NFR-SEC-01 | 임의 트랜잭션 경로 없음 | §6.2, §11.1 |
+| NFR-SEC-02 | 지갑 서비스 정책으로 강제 | §5.3, §5.4, §11.1 |
+| NFR-SEC-03 | 비밀값 비보관, 교체 절차 | §12.4, §12.5, §11.1 |
+| NFR-SEC-04 | 시빌 한도 | §11.2 |
+| NFR-SEC-05 | 리플레이 방지 | §11.3 |
+| NFR-SEC-06 | 감사 로그 | §11.4 |
+| NFR-PRV-01 | 개인정보 최소화, 이메일 저장 여부 | §12.1 |
+| NFR-PRV-02 | 에이전트 사용자 식별자 비노출 | §12.1 |
+| NFR-REL-01 | 온체인 실행 상태 관리, 재시작 후 확인 | §6.3, §6.5 |
+| NFR-REL-02 | 장애 시 503 + Retry-After | §12.2, §3.6 |
+| NFR-CMP-01 | 원문 규격 기준 | 전체, §16.1 |
+| NFR-CMP-02 | 표준 오류와 429 + Retry-After | §3.6, §11.2 |
+| NFR-OPS-01 | 1인 운영, 무료·저가 플랜 | §2.2, §12.6 |
+| NFR-OPS-02 | 영문 로그 | §12.3 |
+| NFR-MKT-01 | "수입" 류 표현 금지 | §7.2, §13.3 |
+
+#### 시나리오·성공 기준·제약·가정
+
+| ID | 설계 절 |
+|---|---|
+| UC-01 첫 가입 | §3.9 (시퀀스), §4.1 |
+| UC-02 퀘스트 조회·참여 | §6.7 (시퀀스), §6.3 |
+| UC-03 웹 직접 확인 | §8.2 |
+| UC-04 추천 | §7.2 |
+| UC-05 권한 철회 | §4.3 |
+| UC-06 운영자 퀘스트 관리 | §6.1, §12.3 |
+| UC-07 탈퇴 | §4.4 |
+| SC-01 실제 에이전트 | §13.4, §15 P6 |
+| SC-02 가짜 에이전트 자동 테스트 | §13.2, §13.4 |
+| SC-03 보안 요구사항별 테스트 | §11.1, §13.4 |
+| SC-04 추천 가입 1명 이상 | §13.4, §12.3 |
+| C-01 Privy 또는 Web3Auth | §5.1 |
+| C-02 Google 로그인 | §4.1 |
+| C-03 1인, 비용 최소 | §2.2, §12.6 |
+| C-04 초기 규격 변동 가능 | §3.11 |
+| C-05 학습·데모 | §8.1 (데모 고지) |
+| C-06 테스트넷만 | §5.3 (chain_id 고정), §6.2 |
+| C-07 로컬 개발, 검증 시 공개 배포 | §2.5, §15 P6 |
+| A-01 피클·Muse 경로 | §16.3 U-13 |
+| A-02 공개 HTTPS 필요 | §13.2 (레벨 3), §15 P6 |
+| A-03 지갑 서비스 기능 | §5.1, §16.3 |
+| A-04 Operations 건별 승인 | §3.8, §16.1 |
+| A-05 계정 생성 절차 | §4.1, §16.1 |
+
+---
+
+## 2. 시스템 구성과 기술 스택
+
+### 2.1 구성도
+
+```mermaid
+flowchart LR
+  subgraph User["사용자 측"]
+    U[사용자]
+    PA[개인 에이전트<br/>피클·Muse·가짜 에이전트]
+    BR[사용자 브라우저]
+  end
+
+  subgraph AQ["agent-quest (Next.js 16, Vercel 함수)"]
+    WK["/.well-known/*<br/>발견·메타데이터"]
+    AS["/oauth/*<br/>인가 서버"]
+    API["/api/v1/*<br/>에이전트 API"]
+    PT["/poppy/tasks, /poppy/feedback"]
+    WEB["/[lang]/*<br/>웹 화면 + Server Actions"]
+    HOOK["/api/webhooks/privy"]
+    CRON["/api/cron/reconcile"]
+    SVC["서버 도메인 모듈<br/>세션 검증·퀘스트·원장·실행기"]
+  end
+
+  DB[(Postgres<br/>Neon)]
+  PRIVY[Privy<br/>로그인·지갑·정책·가스 대납]
+  RPC[Base Sepolia RPC]
+  CHAIN[(Base Sepolia<br/>Badge, MockPartnerDex)]
+  AGMETA[에이전트 client metadata<br/>jwks_uri]
+
+  U -->|한 줄 지시| PA
+  PA -->|discovery, Session JWT, Bearer| WK & API & PT
+  PA -->|token, revoke| AS
+  PA -->|authorize URL 열기| BR
+  BR -->|로그인·동의| WEB
+  BR -->|Google 로그인, addSigners, export| PRIVY
+  AS & API --> SVC
+  WEB --> SVC
+  SVC --> DB
+  SVC -->|client metadata, jwks 조회| AGMETA
+  SVC -->|eth_sendTransaction sponsor, 사용자 조회| PRIVY
+  PRIVY -->|정책 통과 시 서명·전송| CHAIN
+  SVC -->|receipt, logs 조회| RPC
+  RPC --- CHAIN
+  PRIVY -->|transaction.* 웹훅| HOOK
+  HOOK & CRON --> SVC
+```
+
+### 2.2 기술 스택
+
+| 구분 | 선택 | 근거 | 트레이드오프·대안 |
+|---|---|---|---|
+| 웹 프레임워크 | Next.js 16.5 App Router (시제품 유지), React 19, TypeScript, Tailwind 4 | 화면·API·인가 서버를 한 배포 단위로 둔다. 시제품이 이미 이 구성이다 | 이 버전의 Next 는 학습 데이터와 다르다 (Middleware → Proxy 개명 등). 구현 시 `node_modules/next/dist/docs/` 를 확인한다 |
+| 배포 | Vercel Hobby (SC-01 검증 시점), 개발은 로컬 (C-07) | 무료, HTTPS 기본 제공 (A-02) | Hobby 는 cron 이 하루 1회, 함수 최대 300초다 (Vercel 문서 확인). 상주 프로세스가 없으므로 §6.5 의 확인 방식을 쓴다 |
+| DB | Postgres (Neon 무료 플랜), 드라이버 `pg` + Neon pooled 연결 | 서버리스에서 파일 DB(SQLite)를 쓸 수 없다. 트랜잭션·제약조건·트리거로 원장 불변성과 멱등성을 DB 가 보장한다 | Supabase 무료 플랜도 가능하다. 무료 플랜 한도는 미확인 (U-12) |
+| ORM·마이그레이션 | Drizzle ORM + drizzle-kit (SQL 마이그레이션 파일 커밋) | 가볍고 SQL 에 가깝다. 같은 스키마로 테스트에서 PGlite 를 쓸 수 있다 | Prisma 는 엔진 바이너리와 서버리스 콜드스타트 부담이 있고 PGlite 연동이 Drizzle 보다 덜 직접적이다 |
+| 테스트용 DB | PGlite (WASM Postgres, 프로세스 내) | Docker 없이 통합 테스트를 돌린다 (SC-02) | 확장 기능 일부가 없다. 이 설계는 기본 SQL·트리거만 쓴다 |
+| 캐시·한도·리플레이 저장소 | Postgres 테이블 (Redis 미사용) | 저장소를 하나로 유지한다. 요청량이 작다 | 요청마다 쓰기가 몇 번 생긴다. 부하가 커지면 Upstash Redis 로 옮길 확장 지점을 둔다 (`RateLimitStore`, `ReplayStore` 인터페이스) |
+| JWT·JWK | jose (시제품 유지) | 세션 검증 코드와 테스트가 이미 있다 | — |
+| 입력 검증·스키마 | zod 4 (`z.toJSONSchema` 로 OpenAPI 컴포넌트 생성) | 검증 스키마와 공개 명세를 한 곳에서 관리한다 | OpenAPI 경로·보안 정의는 손으로 쓴다 |
+| 인가 서버 | **자체 구현 (최소 범위)**: authorization code + PKCE(S256), refresh token, revocation, RFC 8414/9728 메타데이터 | Poppy 가 요구하는 CIMD(client_id = 메타데이터 URL), `private_key_jwt` 의 aud = issuer 고정, `iss` 리다이렉트 파라미터, `protected_resources` 를 모두 지원하는지 확인된 기성 서버가 없다 | 보안 코드를 직접 쓰는 부담이 있다. 범위를 좁히고(디바이스·PAR·DPoP 미지원) 규격 MUST 목록을 테스트로 옮겨 보완한다. 대안: node-oidc-provider (CIMD 지원 미확인, Koa 기반이라 Route Handler 통합 부담), 호스티드 IdP (Poppy 추가 요건 충족 미확인, 비용) |
+| 로그인 | Privy 의 Google 로그인 (로그인 수단은 Google 만 활성화) | 지갑 서비스와 로그인을 한 곳에서 처리한다. 신원 토큰(ES256 JWT)을 서버에서 검증한다 | NextAuth 는 OAuth "클라이언트" 라이브러리라 우리가 인가 서버가 되는 데 도움이 안 되고, 로그인과 지갑을 두 번 연결해야 한다 |
+| 지갑 | **Privy** 임베디드 지갑 + 서버 signer(key quorum) + 정책 + 네이티브 가스 대납 | §5.1 비교 | Web3Auth 대안은 §5.1 |
+| 체인 접근 | viem (receipt·log 조회, ABI 인코딩) | 타입이 강하고 가볍다 | — |
+| 컨트랙트 | Solidity + Foundry (forge 테스트, anvil 로컬 체인, forge script 배포) | 로컬 체인으로 SC-02 자동 테스트를 돌린다 | 도구 설치가 하나 늘어난다 |
+| 테스트 | vitest (단위·통합), Playwright (E2E, 브라우저 조작 검증) | 시제품이 vitest 를 쓴다. FR-INT-08 을 접근성 셀렉터만으로 검증한다 | — |
+| 백그라운드 작업 | `after()` (최선 노력) + Privy 웹훅 + 조회 시 지연 확인 + Vercel Cron 하루 1회 | 상주 프로세스 없이 NFR-REL-01 을 만족한다 (§6.5) | Workflow SDK 는 내구성이 있지만 의존성이 늘어난다. 확장 지점으로만 둔다 |
+
+### 2.3 주요 설계 결정
+
+| # | 결정 | 근거 |
+|---|---|---|
+| K-01 | 지갑은 Privy | 서버 signer 에 정책을 붙이고 TEE 안에서 기본 거부로 강제한다 (NFR-SEC-02). Base Sepolia 가스 대납, 사용자 내보내기, signer 제거를 문서로 확인했다. Web3Auth Node SDK 는 서버가 개인키를 직접 받는 구조라 FR-WAL-01 과 충돌한다 (§5.1) |
+| K-02 | OAuth issuer = `PUBLIC_ORIGIN` (예: `https://quest.example`) | 회사 식별자가 issuer 가 없을 때의 `https://{domain}` 과 같은 문자열이 된다. 그래서 signed-out 단계에서 sign-in 단계로 넘어가도 Session JWT 의 aud 와 에이전트의 User ID 가 바뀌지 않는다 (규격 §3.2, 가이드: Signed-out support without OAuth) |
+| K-03 | 인가 서버는 Next Route Handler 로 자체 구현, Direct Sign-In 만 제공 | 규격 §4 는 Direct 를 SHOULD 로 권한다. Device·Mediated 는 범위 밖 (Mediated 는 2027-03-17 폐지 예정, 확장 문서 §1) |
+| K-04 | access/refresh token 은 불투명 무작위 문자열, DB 에 SHA-256 해시로 저장 | 요청마다 grant 상태를 확인하므로 해제가 즉시 반영된다 (가이드: Token lifetimes and sign-out, UC-05) |
+| K-05 | DB 는 Postgres 하나, 리플레이·한도·세션도 DB | 서버리스 인스턴스 간 공유가 필요하다 (가이드: Verifying the Session header, "share it across every server") |
+| K-06 | 온체인 확인은 "제출 직후 짧은 대기 → Privy 웹훅 → 조회 시 지연 확인 → 하루 1회 cron" 4중 경로 | Vercel Hobby 에서 상주 프로세스와 분 단위 cron 이 없다. 어느 경로로 와도 같은 멱등 함수 `reconcileParticipation()` 을 부른다 |
+| K-07 | 완료 판정은 체인 데이터로 한다 (Privy 상태값을 믿지 않음) | receipt 의 EntryPoint `UserOperationEvent.success` 와 대상 컨트랙트 이벤트를 함께 확인한다. 번들 트랜잭션은 성공해도 내부 호출이 실패할 수 있기 때문이다 (§6.5) |
+| K-08 | Operations 확장은 채택하지 않는다 | 확장은 선택 사항이고 어느 작업에 승인을 받을지는 회사가 정한다 (Ops §1, §8.1, 규격 §3.3). D-07 과 일치 (§3.8) |
+| K-09 | 원장은 DB 트리거로 UPDATE/DELETE 를 막고, 탈퇴는 `subjects` 가명 행으로 익명화 | 원장을 한 줄도 바꾸지 않고 개인정보 연결만 끊는다 (D-12) |
+| K-10 | 이메일을 우리 DB 에 저장하지 않는다 | Privy 신원 토큰에서 필요할 때만 읽는다 (NFR-PRV-01) |
+| K-11 | 웹 언어는 `/ko`, `/en` 경로 접두어 + `aq_lang` 쿠키 | 첫 방문은 `Accept-Language` 를 보지 않고 한국어로 보낸다 (FR-WEB-02). 경로가 언어를 담으므로 브라우저 에이전트가 링크를 그대로 따라갈 수 있다 |
+
+### 2.4 디렉토리 구조
+
+```
+agent-quest/
+├── config/
+│   ├── quests.ts                  # 운영자 퀘스트 정의 (FR-OPS-01, 커밋됨)
+│   ├── limits.ts                  # 시빌 한도 초기값 (§11.2)
+│   └── privy-policy.json          # signer 정책 원본 (§5.3, 원격과 일치 검사)
+├── contracts/                     # Foundry 프로젝트
+│   ├── src/AgentQuestBadge.sol
+│   ├── src/MockPartnerDex.sol
+│   ├── test/
+│   └── script/Deploy.s.sol
+├── scripts/                       # 운영 스크립트 (로컬에서 실행)
+│   ├── quests-sync.ts             # config/quests.ts → DB
+│   ├── privy-setup.ts             # key quorum, 정책 생성·검증
+│   ├── ops-report.ts              # FR-OPS-02, FR-OPS-04, SC-04 지표
+│   ├── points-adjust.ts           # FR-OPS-03
+│   ├── rotate-signer-key.ts       # NFR-SEC-03
+│   └── fake-agent-keys.ts         # 가짜 에이전트 키 생성
+├── src/
+│   ├── proxy.ts                   # 언어 접두어 리다이렉트만 담당 (§8.3)
+│   ├── app/
+│   │   ├── [lang]/                # 웹 화면 (ko, en)
+│   │   ├── .well-known/poppy.json/route.ts
+│   │   ├── .well-known/oauth-protected-resource/route.ts
+│   │   ├── .well-known/oauth-authorization-server/route.ts
+│   │   ├── oauth/{authorize,token,revoke}/route.ts
+│   │   ├── poppy/{tasks,feedback}/route.ts
+│   │   ├── api/v1/...             # 에이전트 API
+│   │   ├── api/web/session/route.ts
+│   │   ├── api/webhooks/privy/route.ts
+│   │   ├── api/cron/reconcile/route.ts
+│   │   └── docs/agents/page.tsx   # 영어 에이전트 안내 (FR-INT-03)
+│   ├── server/                    # 'server-only' 모듈
+│   │   ├── config/env.ts          # zod 로 환경변수 검증
+│   │   ├── db/{schema.ts,client.ts}
+│   │   ├── poppy/                 # 세션 검증, client metadata, 오류, 발견 문서
+│   │   ├── oauth/                 # authorize, token, revoke, assertion, scopes
+│   │   ├── auth/                  # IdentityProvider(Privy, Fake), 웹 세션
+│   │   ├── wallet/                # WalletService(Privy, Fake)
+│   │   ├── chain/                 # 템플릿, 실행기, 검증기
+│   │   ├── quests/                # 서비스, 상태 기계, reconcile
+│   │   ├── ledger/ referrals/ leaderboard/
+│   │   ├── ratelimit/ audit/ metrics/
+│   │   └── log.ts                 # 영문 로그 + [subsystem] 태그 + 비밀값 마스킹
+│   ├── i18n/{ko.json,en.json,dictionary.ts}
+│   └── components/
+├── drizzle/                       # 생성된 SQL 마이그레이션
+└── test/
+    ├── fake-agent/                # 가짜 에이전트 라이브러리와 CLI
+    ├── integration/
+    ├── e2e/                       # Playwright
+    └── live/                      # Privy + Base Sepolia 실연동 (수동 실행)
+```
+
+### 2.5 서버리스 동작 원칙
+
+- 함수 인스턴스는 언제든 사라진다. 메모리 캐시는 성능용으로만 쓰고 정확성에 필요한 상태(리플레이, 한도, 세션, 참여 상태)는 DB 에 둔다.
+- `after()` 는 최선 노력이다 (Next 문서: 재시도 없음, 인스턴스 종료 시 유실). 유실돼도 다음 확인 경로가 같은 일을 이어받도록 모든 후속 작업을 멱등하게 만든다.
+- 배포 호스트 확인: 요청의 호스트가 `PUBLIC_ORIGIN` 의 호스트와 다르면(예: Vercel 프리뷰 URL) 발견 문서와 OAuth 메타데이터는 404 를 돌려준다. 규격 §3.1 은 `organization.domain` 이 문서를 서빙한 호스트여야 한다고 요구하므로, 다른 호스트에서 같은 문서를 내보내지 않는다.
+- 로컬 개발(`http://localhost:3000`)은 HTTPS 가 아니다. 규격은 테스트용으로 다른 포트·주소를 "일부러 설정한 경우" 허용한다 (규격 §3, §3.1). 가짜 에이전트만 이 설정으로 로컬에 붙는다 (§13.2).
+
+---
+
+## 3. Poppy 연동
+
+### 3.1 식별자와 발견 문서 (FR-INT-01)
+
+**회사 식별자**: `COMPANY_ID = ISSUER = PUBLIC_ORIGIN` (소문자 호스트, 끝 슬래시 없음). 시제품의 `src/lib/config.ts` 계산식을 그대로 쓴다. sign-in 을 붙인 뒤에도 문자열이 바뀌지 않는다 (K-02).
+
+**`GET /.well-known/poppy.json`** (규격 §3, §3.1). `Cache-Control: public, max-age=300`.
+
+```json
+{
+  "protocol_version": "1.0",
+  "organization": {
+    "name": "agent-quest",
+    "domain": "quest.example",
+    "logo_uri": "https://quest.example/logo.png"
+  },
+  "auth": {
+    "scopes": {
+      "quests:read": "See your quest progress and the results of quests you joined, including transaction links. Needed to check whether a quest finished.",
+      "quests:execute": "Join quests for you. The service sends a fixed testnet transaction from your agent-quest wallet for each quest, with gas paid by the service. Needed to join any on-chain quest. A sent transaction cannot be undone.",
+      "profile:read": "See your wallet address, point balance, point history, and your referral code and prompt. Needed to report points or share a referral.",
+      "profile:write": "Apply a friend's referral code to your new account. Only possible shortly after sign-up, once. Not needed for anything else."
+    },
+    "scope_hints": {
+      "quests:read": { "changes": "none", "personal_data": false },
+      "quests:execute": { "changes": "irreversible", "personal_data": false },
+      "profile:read": { "changes": "none", "personal_data": true },
+      "profile:write": { "changes": "irreversible", "personal_data": false }
+    }
+  },
+  "apis": [
+    {
+      "type": "openapi",
+      "url": "https://quest.example/api/v1/openapi.json",
+      "description": "Testnet quests: list quests, join one, check results, see points and referral."
+    }
+  ],
+  "tasks": { "endpoint": "https://quest.example/poppy/tasks" }
+}
+```
+
+- `auth.issuer` 는 생략한다. 인가 서버가 하나이므로 선택 사항이다 (규격 §3.1).
+- `agent`(대화)와 `web.browser_session_endpoint`(브라우저 결합)는 MVP 에서 제공하지 않는다. 브라우저 에이전트는 일반 방문자로 웹을 쓴다 (규격 §3.1 `web` 설명, §8.5).
+- `extensions` 는 비워 둔다 (§3.8).
+- 단계별 게시: P2 까지는 `auth` 블록 없이 signed-out 전용으로 게시하고 `/.well-known/oauth-protected-resource` 는 404 를 돌려준다 (규격 §3.2 첫 항목). P3 에서 인가 서버와 함께 `auth` 블록과 두 메타데이터를 한 번에 게시한다 (가이드: "publish protected resource and authorization server metadata together").
+
+**`GET /.well-known/oauth-protected-resource`** (RFC 9728, 규격 §3.2)
+
+```json
+{
+  "resource": "https://quest.example",
+  "authorization_servers": ["https://quest.example"],
+  "scopes_supported": ["quests:read", "quests:execute", "profile:read", "profile:write"]
+}
+```
+
+**`GET /.well-known/oauth-authorization-server`** (RFC 8414, 규격 §3.2). issuer 에 경로가 없으므로 이 URL 이 RFC 8414 §3.1 의 위치다.
+
+```json
+{
+  "issuer": "https://quest.example",
+  "authorization_endpoint": "https://quest.example/oauth/authorize",
+  "token_endpoint": "https://quest.example/oauth/token",
+  "revocation_endpoint": "https://quest.example/oauth/revoke",
+  "grant_types_supported": ["authorization_code", "refresh_token"],
+  "response_types_supported": ["code"],
+  "code_challenge_methods_supported": ["S256"],
+  "token_endpoint_auth_methods_supported": ["private_key_jwt"],
+  "token_endpoint_auth_signing_alg_values_supported": ["ES256", "PS384"],
+  "revocation_endpoint_auth_methods_supported": ["private_key_jwt"],
+  "revocation_endpoint_auth_signing_alg_values_supported": ["ES256", "PS384"],
+  "scopes_supported": ["quests:read", "quests:execute", "profile:read", "profile:write"],
+  "protected_resources": ["https://quest.example"],
+  "authorization_response_iss_parameter_supported": true,
+  "client_id_metadata_document_supported": true
+}
+```
+
+- `protected_resources` 에 `https://{domain}` 을 반드시 넣는다. 에이전트가 이를 확인하지 못하면 issuer 를 쓰지 않는다 (규격 §3.2).
+- `dpop_signing_alg_values_supported` 와 `pushed_authorization_request_endpoint` 는 넣지 않는다. 넣지 않으면 에이전트는 DPoP·PAR 없이 진행한다 (규격 §4.2, §4.5).
+- `client_id_metadata_document_supported` 는 가이드의 권고(Verifying personal agents)를 따른다.
+
+### 3.2 세션 검증 (FR-INT-02)
+
+시제품 `src/lib/poppy/session.ts` 의 절차를 유지하고 §14 의 수정 사항을 반영한다. 모든 에이전트 API, `/poppy/*` 엔드포인트가 한 함수 `verifyPoppyRequest(request, opts)` 를 거친다. 가이드(Verifying the Session header)의 권고대로 한 곳에서 검증하고, 검증된 `{clientId, sid, userId, agentId, account?, scopes?}` 만 하위 서비스에 넘긴다. Proxy 에서는 검증하지 않는다. Next 문서가 Proxy 를 "full authorization solution" 으로 쓰지 말라고 하고, 검증에 DB 가 필요하기 때문이다.
+
+검증 순서 (규격 §5.2 Delegated keys, §5.3):
+
+1. **헤더 존재와 버전**: `Poppy-Session` 이 없으면, Session 클레임이 필요한 엔드포인트는 `invalid_session` 으로 거부한다 (규격 §5.3 "MUST reject a request without the Session header when handling it depends on Session claims"). 있으면 `Poppy-Version` 이 `^\d+\.\d+$` 이고 major 가 `1` 이어야 한다. 아니면 `version_unsupported` (규격 §3.4).
+2. **Session JWT 헤더**: `typ=poppy-session+jwt`, `alg=ES256`, `kid` 존재, `poppy_dlg` 존재. delegation 없이 jwks 키로 직접 서명한 JWT 는 거부한다.
+3. **client metadata**: `iss`(= client_id) 를 HTTPS URL 로 확인하고, 리다이렉트를 따르지 않고 가져온다. `client_id` 가 가져온 URL 과 같아야 한다. `jwks_uri` 는 HTTPS 이고 client_id 와 같은 호스트여야 한다 (규격 §4.1). 주소 검사는 §11.5.
+4. **delegation 검증**: `kid` 로 jwks 키를 찾아 서명 검증. `alg` ∈ {ES256, PS384}, RSA 키는 2048~4096비트 (가이드: Signing and verifying JWTs), `typ=poppy-delegation+jwt`, `iss` 일치, 미만료, `exp - iat ≤ 24h`, `cnf.jwk` 는 P-256 공개키이고 비밀 멤버가 없다.
+5. **Session JWT 서명**: `cnf.jwk` 로 검증하고 `kid` 가 그 키의 RFC 7638 thumbprint 인지 확인한다.
+6. **클레임**: `aud === COMPANY_ID` (문자 단위 비교), `htm` 이 요청 메서드, `htu` 가 `PUBLIC_ORIGIN + pathname` (쿼리·프래그먼트 제외, 내부 Host 헤더를 쓰지 않음, 가이드 권고), `iat` 가 60초 창 안 (미래 방향 30초 허용), `sid`·`sub`·`jti` 존재.
+7. **access token 결합**: `Authorization: Bearer` 가 있으면 `ath` 가 SHA-256 해시와 일치해야 하고, 토큰이 **같은 client_id 에 발급**됐어야 한다 (규격 §5.3 세 번째 항목. 시제품에 없음). 토큰이 없으면 `ath` 가 없어야 한다. `Authorization: DPoP` 는 우리가 DPoP 토큰을 발급하지 않으므로 `invalid_token` 으로 거부한다.
+8. **리플레이**: `(client_id, jti)` 를 `poppy_replay` 테이블에 넣는다. 이미 있으면 `invalid_session` (규격 §5.3 "Replayed JWTs" 는 MAY, 우리는 적용한다. §11.3).
+9. **세션 조회**: `(client_id, sid)` 로 `poppy_sessions` 를 찾는다. 없으면 새로 만든다. 있으면 `sub`, `agent_id` 가 처음 값과 같은지 확인하고 다르면 `invalid_session` (가이드: Sessions "reject later Session JWTs for it with different ones"). `ended_at` 이 있으면 `session_ended`. signed-in 요청인데 세션에 기록된 계정과 토큰의 계정이 다르면 `session_ended` (규격 §5.4 MAY).
+10. **허용 정책**: 차단 목록의 client_id 는 `invalid_session` (규격 §4.1 "refused Personal Agent ... invalid_session at a resource").
+
+성능: 검증된 delegation 은 delegation 문자열 전체의 SHA-256 을 키로 만료 시각까지 인스턴스 메모리에 캐시한다 (규격 §5.2 MAY, 가이드는 jti 가 아니라 전체 해시를 키로 쓰라고 권한다). client metadata·jwks 는 HTTP 캐시 헤더를 따르되 1분~1시간으로 제한한다. 모르는 `kid` 로 인한 jwks 재조회는 jwks_uri 당 30초에 1회로 제한한다 (가이드: Rotating keys).
+
+선택 강화 (Could): 같은 delegated key thumbprint 가 delegation 수명 안에서 다른 `sub` 로 서명하면 거부한다 (규격 §5.2 마지막 문단 MAY). 구현 비용이 작으면 P2 에 넣는다.
+
+### 3.3 OAuth 인가 서버 (FR-INT-04)
+
+Direct Sign-In 만 제공한다 (규격 §4.2). 이전 초안 §4.3 을 재료로 하되 규격의 추가 요건을 모두 반영한다.
+
+#### 3.3.1 에이전트 인증 (규격 §4.1)
+
+- client_id 는 HTTPS URL 이고, 그 URL 의 문서(CIMD)를 가져와 `client_id` 일치, `jwks_uri` 같은 도메인, `redirect_uris` 각 항목이 같은 도메인의 HTTPS URL 이거나 루프백 URI 인지 확인한다.
+- 토큰·폐기 엔드포인트의 클라이언트 인증은 `private_key_jwt` (RFC 7523) 하나만 받는다.
+  - `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer`
+  - assertion 의 `iss = sub = client_id`, `aud` 는 **issuer 문자열 하나**와 정확히 같아야 한다. 토큰 엔드포인트 URL 을 aud 로 쓴 assertion 은 거부한다.
+  - `alg` ∈ {ES256, PS384} 둘 다 받는다 (MUST). `alg: none`, HS* 는 거부.
+  - `iat`, `exp`, `jti` 필수. `exp - iat > 300초` 이면 거부할 수 있고(MAY) 우리는 거부한다. 300초 이하는 거부하지 않는다 (MUST NOT).
+  - `jti` 재사용은 `poppy_replay` (scope=`assertion`) 로 막는다 (가이드 권고).
+  - 실패 시 `invalid_client` (HTTP 401).
+- 차단된 client_id: 인가 엔드포인트와 토큰 엔드포인트에서 `unauthorized_client`, 리소스에서 `invalid_session` (규격 §4.1).
+
+#### 3.3.2 인가 요청 `GET /oauth/authorize`
+
+필수 파라미터: `response_type=code`, `client_id`, `redirect_uri`, `scope`, `state`(권장), `code_challenge`, `code_challenge_method=S256`. 선택: `prompt=consent`, `referral_code`(우리 확장 파라미터, §7.2).
+
+처리:
+
+1. client 검증(§3.3.1 의 CIMD 확인)과 `redirect_uri` 정확 일치(루프백은 포트만 예외, RFC 8252 §7.3)에 실패하면 **리다이렉트하지 않고** 오류 페이지를 보여 준다 (RFC 6749 §4.1.2.1).
+2. 그 외 오류는 `redirect_uri` 로 `error`, `state`, `iss` 를 붙여 돌려보낸다. `code_challenge_method=plain` 또는 누락은 `invalid_request`, scope 누락·미지원 scope 는 `invalid_scope` (규격 §4.7).
+3. 검증된 요청을 `oauth_authorization_requests` 에 저장(10분 유효)하고 `/{lang}/oauth/consent?request={id}` 로 보낸다. 이후 화면은 이 id 만 들고 다니므로 브라우저에서 파라미터를 바꿀 수 없다.
+4. 동의 화면(§8.4)에서 웹 세션이 없으면 Privy Google 로그인을 먼저 한다. 계정이 없으면 이 화면 안에서 가입 단계를 진행한다 (§4.1).
+5. 사용자가 승인하면(요청 scope 의 부분집합, 1개 이상) 하나의 DB 트랜잭션에서
+   - 계정이 없으면 계정을 만들고 가입 퀘스트를 처리한다 (§4.1),
+   - `oauth_grants` 에 새 grant(이번 sign-in 의 토큰 계열)를 만든다,
+   - 인가 코드(무작위 32바이트, 60초, 1회용, 해시 저장)를 발급한다.
+   그리고 `redirect_uri?code=…&state=…&iss=https%3A%2F%2Fquest.example` 로 보낸다 (RFC 9207, 규격 §4.2 "including on error=access_denied").
+6. 거부하거나 scope 를 하나도 고르지 않으면 `error=access_denied` (규격 §4.7 "if the User approves none, it ends as a decline"). 새로 가입하던 사용자면 계정을 만들지 않는다 (UC-01 예외 흐름).
+7. `prompt=consent` 유무와 관계없이 **항상 동의 화면을 보여 준다.** 규격 §4.2 와 §10.8 은 `prompt=consent` 가 있으면 보여 주라고 하고, 항상 보여 주면 이 조건을 단순하게 만족한다.
+
+#### 3.3.3 토큰 요청 `POST /oauth/token`
+
+`application/x-www-form-urlencoded`, 응답에는 항상 `Cache-Control: no-store`.
+
+- `grant_type=authorization_code`: `code`, `redirect_uri`(인가 요청과 동일), `code_verifier`, 클라이언트 인증. 코드가 이미 쓰였으면 `invalid_grant` 를 돌려주고 그 코드로 만든 grant 를 폐기한다 (RFC 6749 §4.1.2).
+- `grant_type=refresh_token`: refresh token 을 **매번 회전**한다. 이미 회전된 refresh token 이 다시 오면 grant 전체를 폐기한다 (RFC 9700 §4.14.2, 가이드 권고). `scope` 로 축소 요청 가능, 확대는 `invalid_scope`. `resource` 가 `https://{domain}` 이 아니면 `invalid_target` (규격 §4.5, 서비스가 하나뿐).
+- 응답:
+
+```json
+{
+  "access_token": "aq_at_3q2…",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "refresh_token": "aq_rt_9Hk…",
+  "scope": "quests:read quests:execute profile:read"
+}
+```
+
+- `scope` 는 항상 포함한다 (규격 §4.7 은 요청과 같을 때만 생략을 허용하므로 항상 포함해도 맞다). 요청하지 않은 scope 는 절대 주지 않는다 (규격 §4.7 MUST NOT).
+- 오류: `invalid_client`(401), `invalid_grant`, `invalid_scope`, `invalid_request`, `unsupported_grant_type`, `invalid_target`, `unauthorized_client`, 한도 초과 429 + `Retry-After`.
+
+#### 3.3.4 폐기 `POST /oauth/revoke` (RFC 7009, 규격 §4.6)
+
+- 클라이언트 인증 필수. `token_type_hint=refresh_token` 이면 그 refresh token 이 속한 grant 를 폐기하고, grant 의 access token 도 함께 무효화한다 (가이드: Token lifetimes, RFC 7009 §2.1).
+- 다른 client 의 토큰이거나 모르는 토큰이어도 200 을 돌려준다 (RFC 7009 §2.2).
+- 해당 client 의 grant 가 모두 폐기되면 그 에이전트는 이 계정에서 sign-out 상태가 된다. 세션은 signed-out 으로 계속된다 (규격 §5.5).
+
+### 3.4 스코프 (FR-INT-05)
+
+| scope | 허용하는 것 | changes | personal_data |
+|---|---|---|---|
+| `quests:read` | 내 퀘스트 진행 상태, 참여 결과 (상태, tx 해시, 실패 사유) | none | false |
+| `quests:execute` | 퀘스트 참여 요청 (온체인 실행 트리거) | irreversible | false |
+| `profile:read` | 지갑 주소, 포인트 잔액·이력, 내 추천 코드·프롬프트 | none | true |
+| `profile:write` | 가입 직후 추천 코드 1회 적용 | irreversible | false |
+
+- 이전 초안의 `quests:join` 을 `quests:execute` 로 바꿨다. "되돌릴 수 없는 실행" 이라는 뜻이 이름에 드러나게 했다. FR-INT-05 의 "온체인 실행은 별도 범위" 를 만족한다.
+- 퀘스트 목록(`GET /quests`)과 리더보드는 scope 없이 쓸 수 있다 (FR-QST-01).
+- 스코프 검사는 엔드포인트마다 선언하고 공통 래퍼가 강제한다. 토큰이 없으면 `401` + `WWW-Authenticate: Bearer scope="…"`, scope 가 모자라면 `403` + `error="insufficient_scope"` (규격 §7).
+- `poppy:browser-sign-in` 은 제공하지 않는다. `browser_session_endpoint` 를 게시하지 않는 회사에는 에이전트가 이 scope 를 요청하지 않는다 (규격 §6).
+
+### 3.5 토큰 수명, 갱신, 로그아웃 (FR-INT-06)
+
+| 항목 | 값 | 근거 |
+|---|---|---|
+| 인가 요청 | 10분 | RFC 10027 계열의 짧은 요청 권고 (가이드: Consent pages) |
+| 인가 코드 | 60초, 1회 | RFC 6749 권고 |
+| access token | 1시간, 불투명, 매 요청 DB 확인 | 가이드: "lifetime of hours, not days" |
+| refresh token | 90일, 미사용 30일이면 만료, 매 갱신 회전 | 가이드: "such as 90 days, and expire ones that go unused sooner" |
+| 토큰 저장 | SHA-256 해시만 저장 | 평문 유출 방지 |
+
+- 로그아웃(에이전트 쪽): 에이전트가 refresh token 을 폐기한다 (§3.3.4).
+- 연결 해제(사용자 쪽, UC-05): 웹에서 에이전트를 끊으면 해당 `(account, client_id)` 의 모든 grant 를 폐기한다. 다음 요청부터 `invalid_token`, 갱신은 `invalid_grant` 를 받는다 (규격 §5.5).
+- 이미 접수된 참여(상태 `submitted`)는 토큰이 폐기돼도 확인과 보상은 끝까지 진행한다. 새 실행만 막는다 (가이드: "Don't stop accepted work because the access token that started it expired"). 실행은 제출 순간에 끝나므로 진행 중 작업을 refresh token 에 묶을 필요가 없다.
+
+### 3.6 오류 코드와 HTTP 상태 (FR-INT-02, NFR-CMP-02)
+
+시제품의 `PoppyError` 는 항상 400 을 돌려준다. 이를 코드별 상태로 바꾼다.
+
+| 상황 | 상태 | 형식 | 근거 |
+|---|---|---|---|
+| Session 헤더 누락(필요한 엔드포인트), 검증 실패, 차단된 client | 400 | `{"error":"invalid_session","error_description":"…"}` | 규격 §5.3, §7 |
+| 종료된 세션, 세션 중 계정 변경 | 400 | `{"error":"session_ended"}` | 규격 §5.5, §5.4 |
+| `Poppy-Version` 누락·비호환 | 400 | `{"error":"version_unsupported"}` | 규격 §3.4 |
+| 토큰 없음 (계정 필요) | 401 | `WWW-Authenticate: Bearer scope="quests:execute", resource_metadata="https://quest.example/.well-known/oauth-protected-resource"` | 규격 §7 |
+| 토큰 만료·폐기·위조, DPoP 스킴 | 401 | `WWW-Authenticate: Bearer error="invalid_token"` | 규격 §7 |
+| scope 부족 | 403 | `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"` | 규격 §7 |
+| 요청 한도 초과 | 429 | `Retry-After: <초 단위 정수>`, 본문 `{"error":"rate_limited"}` | 규격 §5.6, RFC 9110 §10.2.3 |
+| 지갑 서비스·RPC 장애, 실행 여부 미확정 | 503 | `Retry-After: <초>`, `{"error":"temporarily_unavailable"}` | NFR-REL-02, Ops §7 의 원칙 차용 |
+| 형식 오류 | 400 | `{"error":"invalid_request"}` | 규격 §8.13, §9.3 과 같은 표기 |
+| 업무 오류 | 404/409 | §10.1.3 의 앱 오류 코드 | — |
+
+- `error_description` 에는 계정 정보나 다른 사용자 데이터를 넣지 않는다 (가이드: Error messages).
+- "존재하지 않음" 과 "다른 사람 소유" 는 같은 404 로 답한다 (가이드: Error messages).
+- `extension_required` 는 확장을 쓰지 않으므로 발생하지 않는다.
+- 한도 응답에는 가이드 권고대로 `RateLimit`, `RateLimit-Policy` 헤더(IETF 초안)도 붙인다. 초안 형식은 구현 시점의 초안 버전을 확인한다.
+
+### 3.7 tasks, feedback, skill_index (FR-INT-07)
+
+**`GET /poppy/tasks`** (규격 §9). 모든 세션에 같은 응답을 주므로 Session 헤더 검증 없이 `Cache-Control: public, max-age=300` 으로 서빙한다 (규격 §9 "can serve it without verifying the header").
+
+```json
+{
+  "excluded_tasks": [
+    {
+      "task": "Delete my agent-quest account",
+      "alternative": {
+        "instructions": "The User deletes the account themselves on the settings page after signing in.",
+        "references": [{ "type": "web", "url": "https://quest.example/en/me/settings" }]
+      }
+    },
+    {
+      "task": "Export my wallet private key",
+      "alternative": {
+        "instructions": "Only the User can export the key, on the settings page.",
+        "references": [{ "type": "web", "url": "https://quest.example/en/me/settings" }]
+      }
+    },
+    { "task": "Send tokens or ETH from my wallet to an address" }
+  ],
+  "feedback": { "endpoint": "https://quest.example/poppy/feedback" }
+}
+```
+
+**`POST /poppy/feedback`** (규격 §9.3)
+
+- 본문 `{ "task": string ≤ 200, "description": string ≤ 2000 }`. 초과·누락은 `400 {"error":"invalid_request"}`.
+- Session 헤더를 검증한 경우에만 client_id 와 sid 를 붙여 저장한다. 검증하지 않았거나 실패하면 출처 없이 저장할 수 있지만, 우리는 검증 실패를 `invalid_session` 으로 답한다 (규격 §5.3 "rejects a failed check").
+- `202` 본문 없음. 해당 작업이 실제로 가능하면 `200` 과 alternative 를 돌려줄 수 있다 (MVP 는 202 만).
+- 보고 내용은 데이터로만 취급한다. LLM 에 넣지 않고, 운영 리포트에서 이스케이프해서 보여 준다 (규격 §9.3 "MUST treat a report's text as data").
+- 한도: (client_id, sub) 당 하루 10건.
+
+**skill_index** (규격 §9.4): Could. P6 에서 `agent-quest` 스킬 하나(`/poppy/skills/agent-quest/SKILL.md`, 가입부터 결과 보고까지의 순서)를 게시한다. 인덱스 형식은 Agent Skills discovery 0.2.0 제안서의 고정 리비전을 따라야 하는데 그 원문은 아직 읽지 않았다 (U-11). 각 항목은 `name`, `description`, `type: "skill-md"`, `url`, `digest: "sha256:<64 hex>"` 를 가진다 (규격 §9.4). digest 는 빌드 시 계산한다.
+
+### 3.8 Operations 확장과 건별 승인 (A-04, FR-INT-10)
+
+원문 확인 결과:
+
+- Operations 확장은 선택 사항이다. 회사는 `extensions.operations` 를 게시할 때만 이 방식을 쓰고, 어떤 작업에 승인을 요구할지 스스로 정한다 (Ops §1 "A Company chooses which actions need approval", Ops §2, 규격 §3.3 "Supporting an extension is always optional").
+- 확장을 쓰더라도 "에이전트 승인(agent approval)", 즉 사용자가 미리 준 지시에 따라 에이전트가 승인하는 방식도 정의돼 있다 (Ops §5).
+- 따라서 **규격은 건별 승인을 요구하지 않는다.** D-07(로그인 시 1회 동의, 이후 정책 범위 안 자동 실행)을 유지하고, `operations` 확장을 게시하지 않는다.
+
+이 결정의 보상 통제: (1) 동의 화면에서 `quests:execute` 를 irreversible 로 표시하고 실행 내용을 설명한다, (2) 실행 내용은 서버 템플릿으로 고정된다, (3) 지갑 정책이 테스트넷·허용 컨트랙트·value 0 으로 제한한다. 메인넷 확장 시 재검토한다 (FR-INT-10).
+
+### 3.9 UC-01 첫 가입 시퀀스
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as 사용자
+  participant PA as 개인 에이전트
+  participant BR as 사용자 브라우저
+  participant AQ as agent-quest
+  participant PV as Privy
+  participant DB as Postgres
+
+  U->>PA: "agent-quest 가입해서 퀘스트 해줘"
+  PA->>AQ: GET /.well-known/poppy.json
+  PA->>AQ: GET /.well-known/oauth-protected-resource
+  PA->>AQ: GET /.well-known/oauth-authorization-server
+  Note over PA: domain, issuer, protected_resources 확인 (규격 §3, §3.2)
+  PA->>BR: authorize URL 열기 (PKCE S256, scope, state, prompt=consent)
+  BR->>AQ: GET /oauth/authorize
+  AQ->>PA: GET client_id URL (CIMD, 리다이렉트 불허)
+  AQ->>DB: 인가 요청 저장 (10분)
+  AQ-->>BR: 302 /ko/oauth/consent?request=…
+  BR->>PV: Google 로그인 (Privy 모달)
+  PV-->>BR: Privy 토큰, 임베디드 지갑 생성
+  BR->>AQ: POST /api/web/session (identity token)
+  AQ->>PV: 신원 토큰 검증, 사용자·지갑 조회
+  AQ-->>BR: 웹 세션 쿠키, 동의 화면 (에이전트 이름·도메인·스코프)
+  U->>BR: 스코프 확인 후 "연결" (서명 위임 동의 포함)
+  BR->>PV: addSigners(지갑, signer=우리 key quorum, policyIds=[정책])
+  BR->>AQ: Server Action approve(request, scopes)
+  AQ->>PV: 지갑의 signer 와 정책 연결 확인
+  AQ->>DB: 트랜잭션: 계정·가입 퀘스트·grant·인가 코드
+  AQ-->>BR: 302 redirect_uri?code&state&iss
+  BR-->>PA: code 전달
+  PA->>AQ: POST /oauth/token (code, code_verifier, client_assertion)
+  AQ->>DB: 코드 1회 사용 처리, 토큰 발급
+  AQ-->>PA: access_token, refresh_token, scope
+  PA->>AQ: GET /api/v1/me (Poppy-Session + Bearer)
+  AQ-->>PA: 지갑 주소, 포인트
+  PA-->>U: 가입 완료 보고
+```
+
+예외 흐름 대응:
+
+| 예외 (UC-01) | 처리 |
+|---|---|
+| 로그인 중단·동의 거부 | `access_denied` 로 리다이렉트, 계정을 만들지 않는다. 새 Privy 사용자는 `after()` 로 삭제를 시도하고 실패하면 정리 큐에 넣는다 (§4.4) |
+| 이미 가입한 Google 계정 | 기존 계정에 새 grant 를 만든다. 가입 퀘스트는 다시 주지 않는다 |
+| 지갑 생성·signer 추가 실패 | 동의 화면에 재시도 버튼을 보여 준다. 계정 생성과 코드 발급은 지갑·signer 확인 이후에만 일어나므로 되돌릴 것이 없다 |
+
+### 3.10 MCP (FR-INT-09, Could)
+
+MVP 에서 제공하지 않는다. 추가할 때는 규격 §7 의 MCP 규칙에 따라 MCP 서버 전용 resource(토큰 audience 분리)와 그 서버의 protected resource metadata 가 필요하므로 인가 서버의 `resource` 처리를 확장해야 한다. P6 의 선택 항목이다.
+
+### 3.11 규격 변경 대응 (C-04)
+
+- 지원 버전은 `SUPPORTED_POPPY_VERSIONS = ["1.0"]` 한 곳에서 관리한다. 새 버전을 추가할 때는 가이드(Serving several versions) 절차를 따른다.
+- 규격 원문은 `docs/` 에 사본을 두지 않고 링크와 확인 날짜(2026-12-20)만 남긴다. 다음 구현 단계 시작 시 changelog(https://personalagentprotocol.org/docs/changelog)를 다시 확인한다.
+
+---
+
+## 4. 계정, 에이전트 연결, 탈퇴
+
+### 4.1 계정 생성과 1인 1계정 (FR-ACC-01, FR-ACC-02, A-05)
+
+원문 확인: 규격에는 에이전트를 통한 **계정 생성 절차가 따로 없다.** Direct Sign-In 에서 사용자는 "however the Company allows" 로 로그인한다 (규격 §4.2). 따라서 첫 sign-in 때 계정이 없으면 만드는 방식(FR-ACC-01)이 규격과 충돌하지 않는다. A-05 를 확인으로 닫는다.
+
+- 로그인 수단: Privy 대시보드에서 Google 만 켠다 (C-02). 서버는 신원 토큰의 `linked_accounts` 에 `google_oauth` 계정이 있는지 확인하고, 없으면 거부한다.
+- 1인 1계정 (D-09): Privy 는 로그인 수단 하나에 Privy 사용자 하나를 둔다. 우리 `accounts.privy_user_id` 를 UNIQUE 로 둔다. 전화번호 등 추가 확인은 하지 않고 §11.2 의 한도로 보완한다.
+- 계정 생성 시점: **동의(또는 웹 첫 로그인의 가입 확인) 승인 트랜잭션 안**에서만 만든다. 그 전에 지갑과 signer 를 서버에서 확인한다 (§5.4).
+- 같은 트랜잭션에서 하는 일: 재가입 확인(§4.5), `subjects` 행(가명 ID, 리더보드 핸들) 생성, `accounts` 행 생성, 추천 코드 생성, 추천 귀속(코드가 있고 재가입이 아니면, §7.2), 가입 퀘스트 처리(재가입이 아니고 활성·한도 여유가 있으면 참여 `confirmed` + 원장 기록), 감사 로그 `account.created`.
+- 웹에서 직접 가입(UC-03 경로)도 같은 함수 `createAccount()` 를 쓴다. 웹 가입 화면에는 서명 위임 동의 문구가 들어간다 (§5.4, Q-06 결정).
+
+### 4.2 웹 로그인 세션 (UC-03)
+
+- 브라우저가 Privy 로그인 후 신원 토큰을 `POST /api/web/session` 으로 보내면, 서버는 Privy 공개키로 검증(ES256, `iss=privy.io`, `aud=PRIVY_APP_ID`, 만료)하고 우리 세션을 만든다.
+- 쿠키: `__Host-aq_session=<무작위 32바이트>`; `HttpOnly; Secure; SameSite=Lax; Path=/`; 7일. DB 에는 해시만 저장한다. 로컬 개발에서는 `Secure` 를 끈 `aq_session` 을 쓴다.
+- 화면 변경 작업은 Server Action 으로 처리한다. Next 의 Server Action 은 Origin 검사를 하지만, 탈퇴·연결 해제처럼 되돌릴 수 없는 작업은 확인 단계를 한 번 더 둔다.
+- 로그아웃은 세션 행 삭제 + 쿠키 삭제 + Privy 클라이언트 로그아웃.
+
+### 4.3 에이전트 연결과 해제 (FR-ACC-03, FR-ACC-04, UC-05)
+
+- **연결의 정의**: `(account, client_id)` 별로 활성 grant 가 하나 이상 있으면 "연결됨" 이다. sign-in 마다 grant(토큰 계열)가 하나씩 생긴다. 규격 §4.7 은 새 sign-in 의 refresh token 이 이전 것을 대체하고 에이전트가 이전 것을 폐기하라고 권(SHOULD)할 뿐이므로, 서버가 이전 grant 를 강제로 지우지 않는다.
+- **사용자 식별자 연결 (FR-ACC-03)**: signed-in 요청에서 세션 검증이 끝나면 `agent_identities(client_id, poppy_user_id, agent_id, account_id)` 를 upsert 한다. Poppy User ID 는 에이전트가 회사마다 다르게 주는 가명이다 (규격 §5.1). 한 계정에 여러 에이전트(client_id)와 여러 User ID 가 연결될 수 있다.
+- **목록 화면 (FR-ACC-04)**: 가이드(Account settings) 권고대로 에이전트 이름, client_id 도메인, 로고, 허용 scope, 마지막 사용 시각을 보여 준다. 이름과 로고는 에이전트가 스스로 정한 값이므로 도메인을 함께 보여 준다.
+- **해제 (UC-05)**: "연결 끊기" → 해당 client_id 의 모든 grant 폐기, access token 즉시 무효, `agent_identities` 는 이력으로 남긴다(탈퇴 시 삭제). 감사 로그 `agent.disconnected`.
+- **위임 서명과의 관계**: 서버 signer 는 계정(지갑) 단위이고 에이전트 단위가 아니다. 에이전트를 끊어도 signer 는 남는다. 그 에이전트의 요청은 토큰 단계에서 거부되므로 UC-05 의 "그 에이전트 요청으로는 더 이상 실행되지 않는다" 를 만족한다. 다만 이 거부는 **우리 서버가** 강제한다. 지갑 정책이 강제하는 것은 실행 범위(컨트랙트·체인·value)다 (Q-10 결정).
+
+### 4.4 탈퇴 (FR-ACC-05, UC-07, D-12)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as 사용자
+  participant BR as 브라우저 (웹)
+  participant AQ as agent-quest
+  participant PV as Privy
+  participant DB as Postgres
+
+  U->>BR: 설정 > 탈퇴
+  BR-->>U: 안내: 포인트는 익명으로 남음, 지갑 접근이 끊기므로 먼저 내보내기 권장
+  opt 지갑 내보내기
+    BR->>PV: exportWallet() (Privy 모달)
+  end
+  U->>BR: 탈퇴 확인 (확인 문구 입력)
+  BR->>PV: removeSigners(지갑) (소유자인 사용자가 서명)
+  BR->>AQ: Server Action withdraw()
+  AQ->>PV: 지갑에 우리 signer 가 없는지 확인
+  AQ->>DB: 트랜잭션: grant·토큰 폐기, Poppy 세션 종료, 웹 세션 삭제,<br/>agent_identities 삭제, 참여의 지갑 주소·tx 해시 제거,<br/>subjects.anonymized_at 설정, withdrawn_identities 추가(§4.5),<br/>accounts 행 삭제, 감사 로그
+  AQ-->>BR: 쿠키 삭제, 완료 화면
+  AQ->>PV: (after) Privy 사용자 삭제, 실패 시 정리 큐
+```
+
+- 순서: signer 해제 → DB 익명화 → Privy 사용자 삭제. signer 제거는 지갑 소유자(사용자)의 서명이 필요하다 (Privy 문서 "Remove signers": NodeJS/REST 는 "The wallet owner must sign the request", 클라이언트는 `removeSigners`). 그래서 사용자가 로그인한 웹 화면에서 먼저 실행한다.
+- signer 확인에 실패하면(사용자가 창을 닫음 등) 탈퇴를 진행하지 않고 재시도를 안내한다. 계정 데이터를 지운 뒤 signer 만 남는 상태를 만들지 않기 위해서다.
+- 원장: `points_ledger` 는 건드리지 않는다. 원장은 `subject_id` 를 참조하고, `subjects` 행은 개인정보 없이 남는다. 계정 행이 사라지면 subject 와 Google·Privy·지갑의 연결이 끊긴다.
+- 리더보드: 익명화된 subject 는 리더보드에서 뺀다 (Q-11 결정).
+- 감사 로그: 기존 행은 수정하지 않는다. 감사 로그에는 처음부터 개인정보를 넣지 않는다 (§11.4).
+- Privy 사용자 삭제: Privy 는 사용자 삭제 시 지갑을 지우지 않고 "soft delete"(연결 해제·보관)하며 복구가 사실상 어렵다고 경고한다 (Privy 문서 "Deleting users"). 탈퇴 화면에서 내보내기를 먼저 권하고, 탈퇴 후 Privy 사용자를 삭제한다 (Q-01 결정).
+- 재가입: 같은 Google 계정으로 다시 가입하면 새 Privy 사용자, 새 지갑, 새 subject 가 생긴다. 보상 처리는 §4.5.
+
+### 4.5 재가입 보상 차단 (Q-02 결정, requirements D-15)
+
+탈퇴한 Google 계정으로 다시 가입하면 **가입 보상을 주지 않고, 추천 피추천인으로 귀속하지 않는다.** 탈퇴 → 재가입으로 가입 보상과 추천인 보상을 반복해 받는 경로를 막기 위해서다. 그 밖의 퀘스트는 새 계정에서 다시 할 수 있다. 이전 subject 의 포인트는 리더보드에서 빠지므로(Q-11) 다시 해도 순위상 이득이 없다.
+
+- 저장: 탈퇴 트랜잭션에서 `withdrawn_identities` 에 `HMAC-SHA256(IDENTITY_HMAC_KEY, "google:" + google_subject)` 를 넣는다. Google subject 는 Privy 신원 토큰의 `linked_accounts` 중 `google_oauth` 에서 읽는다 (U-09).
+- 연결 끊기 유지 (D-12): 이 테이블에는 subject·계정·원장과 연결되는 컬럼이 없다. 시각은 날짜(`withdrawn_on`)까지만 남겨, `subjects.anonymized_at` 과 시각을 맞춰 보는 방식으로도 연결되지 않게 한다. 키 없이는 해시에서 Google 계정을 알아낼 수 없다.
+- 확인: `createAccount()` 가 같은 방식으로 HMAC 을 계산해 조회한다. 일치하면 `accounts.rejoined = true` 로 만들고, 가입 퀘스트는 참여 행과 원장 기록 없이 "참여 불가, 사유 `rejoined_account`" 로 보여 준다. 추천 귀속 요청은 `409 referral_not_allowed` 로 거부한다.
+- 키 버전: `IDENTITY_HMAC_KEYS` 는 `버전:키` 목록이다. 쓰기는 최신 버전, 조회는 모든 버전으로 한다. 원문 subject 를 남기지 않으므로 다시 해시할 수 없다. 그래서 키를 바꿔도 이전 키는 지우지 않는다 (§12.5).
+- 보관 기한: 서비스를 운영하는 동안. 서비스를 종료하면 테이블을 지운다.
+
+---
+
+## 5. 지갑과 위임 서명
+
+### 5.1 지갑 서비스 선택 (C-01, A-03)
+
+| 확인 항목 | Privy | Web3Auth (MetaMask Embedded Wallets) |
+|---|---|---|
+| 사용자 개인키 비보관 (FR-WAL-01) | 키는 TEE 에서만 재구성, 앱·signer 는 키를 보지 못함 (Privy "Signers overview") | 웹 SDK 는 비수탁. 단 서버측 Node SDK 는 "Private key access: Direct access to private keys" 로 서버가 키를 받는다 (MetaMask 문서 "Embedded Wallet SDK for Node.js") |
+| 서버 위임 서명 | signer(key quorum)를 지갑에 추가, 서버는 P-256 authorization key 로 요청에 서명 (Privy "Add signers", "Configure signers") | 키를 서버로 받지 않으려면 Smart Accounts Kit 의 delegation(ERC-7710 계열)을 따로 구성해야 함. 컨트랙트 계정 배포, 번들러·페이마스터 설정이 추가됨 |
+| 정책 강제, 기본 거부 | 정책 엔진. 규칙이 없는 메서드는 거부, 어떤 규칙도 맞지 않으면 거부, TEE 안에서 평가 (Privy "Policies overview") | delegation 의 caveat enforcer 로 온체인 강제 가능 (MetaMask "Caveat enforcers"). 강제력은 강하지만 구성 요소가 많음 |
+| 허용 목록 (컨트랙트, 체인, value) | `ethereum_transaction.to`, `chain_id`, `value`, `ethereum_calldata.function_name` 조건 (Privy Ethereum 정책 예시) | function call scope, valueLte 류 caveat (문서 목차 수준으로만 확인) |
+| Base Sepolia 가스 대납 | "App pays" 지원 네트워크 목록에 Base Sepolia 포함, `sponsor: true`, 테스트넷 스폰서 트랜잭션의 크레딧 과금 값은 항상 "0" (Privy "Gas sponsorship overview", "Query gas spend") | Smart Accounts + Pimlico/Infura 페이마스터 (MetaMask "Native Smart Accounts") |
+| 사용자 내보내기 (FR-WAL-05) | React SDK `exportWallet()`, 사용자 소유 지갑은 소유자만 내보내기 가능 (Privy "Export a wallet") | 지갑 UI 의 수동 내보내기는 항상 가능 (MetaMask "Key export settings") |
+| 탈퇴 시 signer 해제 (FR-ACC-05) | `removeSigners` 또는 소유자 서명이 있는 지갑 갱신 (Privy "Remove signers") | delegation 비활성화 온체인 트랜잭션 (사용자 서명, 가스 필요) |
+| 정책 변경 권한 분리 | 정책에 owner(key quorum)를 지정하면 owner 서명 없이는 수정 불가. owner 가 없으면 앱 시크릿만으로 수정 가능하다고 경고 (Privy "Create a policy") | 컨트랙트 caveat 는 배포 후 불변 |
+
+**선택: Privy.** 근거:
+
+1. NFR-SEC-02 의 "지갑 서비스 정책으로 강제" 를 서비스 기능 하나(정책 엔진)로 만족한다.
+2. 로그인, 지갑, signer, 정책, 가스 대납, 내보내기를 한 공급자로 끝낸다. 1인 운영(NFR-OPS-01)에 맞다.
+3. Web3Auth 는 서버 서명을 하려면 서버가 키를 받거나(FR-WAL-01 위반) Smart Accounts Kit + 번들러 + 페이마스터를 따로 조합해야 한다.
+
+트레이드오프: Privy 정책 엔진의 실제 평가 결과는 Privy 를 믿어야 한다(TEE 주장). 온체인 caveat 만큼 공개 검증 가능하지는 않다. 대신 §13.2 레벨 3 의 실연동 테스트로 거부 동작을 직접 확인한다. Privy 무료 플랜에서 이 기능들이 모두 열려 있는지는 미확인이다 (U-05). 막히면 대안은 Web3Auth + Smart Accounts Kit delegation 이다 (§16.3).
+
+### 5.2 키와 소유 구조
+
+| 대상 | 주체 | 보관 위치 | 권한 |
+|---|---|---|---|
+| 사용자 임베디드 지갑 | 소유자 = 사용자 (Privy user) | Privy TEE | 사용자는 정책 제한 없이 직접 사용·내보내기 (FR-WAL-05) |
+| 서버 signer | key quorum `agent-quest-signer` (P-256 authorization key 1개, 임계값 1) | 개인키는 Vercel 환경변수 `PRIVY_AUTHORIZATION_PRIVATE_KEY` 만 | 정책 `agent-quest-signer-v1` 범위 안 `eth_sendTransaction` 만 |
+| 정책 owner | key quorum `agent-quest-policy-admin` (P-256 키 1개) | 운영자 비밀번호 관리자에만. 서버에 두지 않는다 | 정책 수정 |
+| key quorum 자체 수정 | 해당 quorum 의 키 서명 필요 (Privy "Update key quorum") | — | 키 교체 (§12.5) |
+
+정책에 owner 를 두는 이유: 서버가 침해돼 앱 시크릿과 signer 키가 함께 새도 정책을 넓힐 수 없게 하기 위해서다 (NFR-SEC-02 의 "서버 코드 버그만으로는 범위를 넘을 수 없다" 를 침해 상황까지 넓힌다).
+
+### 5.3 정책 정의 (FR-WAL-03)
+
+원본은 `config/privy-policy.json` 에 두고, `scripts/privy-setup.ts` 가 생성·비교한다. 원격 정책과 파일이 다르면 실연동 테스트와 운영 점검이 실패한다.
+
+```json
+{
+  "version": "1.0",
+  "name": "agent-quest-signer-v1",
+  "chain_type": "ethereum",
+  "owner_id": "<POLICY_ADMIN_KEY_QUORUM_ID>",
+  "rules": [
+    {
+      "name": "badge-mint-base-sepolia",
+      "method": "eth_sendTransaction",
+      "action": "ALLOW",
+      "conditions": [
+        { "field_source": "ethereum_transaction", "field": "chain_id", "operator": "eq", "value": "84532" },
+        { "field_source": "ethereum_transaction", "field": "to", "operator": "eq", "value": "<BADGE_ADDRESS>" },
+        { "field_source": "ethereum_transaction", "field": "value", "operator": "lte", "value": "0" },
+        { "field_source": "ethereum_calldata", "field": "function_name", "operator": "eq", "value": "mint",
+          "abi": [{ "type": "function", "name": "mint", "inputs": [], "outputs": [], "stateMutability": "nonpayable" }] }
+      ]
+    },
+    {
+      "name": "mock-dex-swap-base-sepolia",
+      "method": "eth_sendTransaction",
+      "action": "ALLOW",
+      "conditions": [
+        { "field_source": "ethereum_transaction", "field": "chain_id", "operator": "eq", "value": "84532" },
+        { "field_source": "ethereum_transaction", "field": "to", "operator": "eq", "value": "<MOCK_DEX_ADDRESS>" },
+        { "field_source": "ethereum_transaction", "field": "value", "operator": "lte", "value": "0" },
+        { "field_source": "ethereum_calldata", "field": "demoSwap.amountIn", "operator": "lte", "value": "100000000000000000000",
+          "abi": [{ "type": "function", "name": "demoSwap", "inputs": [{ "name": "amountIn", "type": "uint256" }], "outputs": [], "stateMutability": "nonpayable" }] }
+      ]
+    }
+  ]
+}
+```
+
+- 규칙이 없는 메서드(`personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `exportPrivateKey` 등)는 모두 거부된다 (Privy "Policies overview": "If a policy is set on a wallet, the policy must include a rule for any RPC methods ... that the wallet intends to use").
+- Privy 의 문자열 비교는 대소문자를 구분한다. 컨트랙트 주소는 정책과 요청 모두 EIP-55 체크섬 형식으로 통일한다. 실제 비교 형식은 U-02 로 검증한다.
+- `value` 조건은 요청에 항상 `"0x0"` 을 넣는 것을 전제로 한다. 값이 빠진 요청의 평가 방식은 미확인 (U-02).
+- 가스 대납이 EIP-7702 위임 서명(`eth_sign7702Authorization`)을 signer 에게 요구하는지 미확인이다 (U-01). 요구하면 `ethereum_7702_authorization.contract` 를 Privy 가 쓰는 구현 컨트랙트 주소로 고정한 ALLOW 규칙을 추가한다.
+
+### 5.4 서명 위임 동의와 signer 추가 (FR-WAL-02, FR-INT-10)
+
+- 위임 동의는 **계정 단위, 가입 시 1회**다. 동의 화면 문구(한국어 예): "agent-quest 가 Base Sepolia 테스트넷에서 정해진 퀘스트 컨트랙트(배지, 모의 DEX)를 호출할 때 내 지갑으로 서명합니다. 자산은 이동하지 않고(value 0), 다른 컨트랙트·체인·메시지 서명은 지갑 서비스 정책이 막습니다. 설정에서 탈퇴하면 해제됩니다."
+- 에이전트 sign-in 동의 화면은 위 위임 동의와 에이전트 scope 동의를 한 화면에서 받는다 (D-07 "온체인 실행 권한도 이때 한 번에 동의").
+- 클라이언트에서 `addSigners({ address, signers: [{ signerId: PRIVY_SIGNER_ID, policyIds: [PRIVY_POLICY_ID] }] })` 를 호출한다.
+- **서버 확인 (필수)**: Privy 문서상 `policyIds` 는 선택값이고 비우면 "no policies will apply to the signers requests" 다. 클라이언트 버그로 정책 없는 signer 가 붙으면 NFR-SEC-02 가 깨진다. 그래서 서버는 승인 처리 전에 Privy API 로 지갑을 조회해 우리 signer 의 정책 목록이 정확히 `[PRIVY_POLICY_ID]` 인지 확인하고, 아니면 계정을 만들지 않는다. 실행기도 실행 직전에 같은 확인을 한다(결과를 계정 행에 10분 캐시). 응답 필드 이름은 U-08 로 확인한다.
+- 정책 없는 signer 가 발견되면: 실행을 멈추고(`wallet_not_ready`), 감사 로그 `wallet.signer_policy_mismatch` 와 경고 로그를 남기고, 다음 웹 로그인 때 signer 를 재설정하게 한다.
+
+### 5.5 가스 대납 (FR-WAL-04)
+
+- 서버가 `eth_sendTransaction` 에 `sponsor: true`, `caip2: "eip155:84532"` 를 넣는다. Privy 는 EIP-7702 + 페이마스터로 대납하고, 응답에는 `hash` 가 비어 있고 `user_operation_hash` 와 `transaction_id` 가 온다 (Privy "eth_sendTransaction" API 예시). tx 해시는 이후 거래 조회나 웹훅으로 얻는다 (§6.5).
+- 대시보드에서 가스 대납 체인을 Base Sepolia 만 켠다. "클라이언트에서 대납 허용" 은 끈다. 서버를 거치지 않은 대납 요청이 생기지 않게 한다 (Privy "Gas sponsorship setup").
+- 스폰서 기능은 TEE 실행 앱에서만 된다 (Privy 문서). 새 앱의 기본값은 미확인 (U-05).
+- 예산과 자동 중지는 §6.6.
+
+### 5.6 지갑 내보내기와 직접 사용 (FR-WAL-05, D-11)
+
+- 설정 화면에 "지갑 내보내기" 버튼을 두고 Privy React SDK `exportWallet()` 모달을 연다. 우리 서버는 키를 보지 않는다.
+- 사용자 지갑의 소유자는 사용자이고 정책은 우리 signer 에만 걸려 있으므로, 사용자가 직접 서명하는 트랜잭션은 위임 범위 제한을 받지 않는다 (FR-WAL-05 후단).
+- signer 는 소유자가 아니므로 내보내기를 할 수 없다 (Privy "Wallet export is restricted to wallet owners"). 정책에도 `exportPrivateKey` 규칙이 없어 이중으로 막힌다.
+
+### 5.7 signer 해제
+
+- 탈퇴 시에만 해제한다 (§4.4). 사용자가 탈퇴 없이 서버 서명만 끄는 기능은 MVP 범위 밖이다(Could). 끄면 온체인 퀘스트를 할 수 없다.
+
+---
+
+## 6. 퀘스트 실행
+
+### 6.1 퀘스트 정의와 운영 (FR-QST-06, FR-QST-07, FR-OPS-01, FR-PTN-01, UC-06)
+
+퀘스트는 `config/quests.ts` 에 정의하고 `pnpm quests:sync` 가 DB 에 반영한다. 관리 화면은 없다 (FR-OPS-01 허용). 동기화는 감사 로그 `quest.updated` 를 남긴다.
+
+| 필드 | 설명 |
+|---|---|
+| `id` | 고정 슬러그. `signup`, `mint-badge`, `referral`, `mock-swap` |
+| `kind` | `signup` / `onchain` / `referral` |
+| `status` | `draft`(준비) / `active`(진행) / `paused`(중지) / `ended`(종료) |
+| `startsAt`, `endsAt` | 기간. 범위 밖이면 참여 불가 |
+| `rewardPoints` | 1회 완료 보상. **수치는 이 설계서에서 정하지 않는다.** 운영자가 P4 전에 정한다 (Q-08 결정) |
+| `rewardCapPoints` | 총 보상 한도. 예약분 + 지급분이 넘으면 참여 차단 |
+| `template` | 온체인 퀘스트의 실행 템플릿 ID (§6.2) |
+| `gasBudgetWei` | 퀘스트별 가스 예산 (§6.6) |
+| `partner` | 모의 파트너 표시. `mock-swap` 만 `{ name: "Mock Partner DEX", mock: true }` (FR-PTN-01) |
+| `title`, `description` | `{ ko, en }`. 에이전트 API 는 영어만 내보낸다 (FR-INT-03) |
+| `referral.maxRewardedPerReferrer` | 추천인당 보상 상한 (FR-REF-03) |
+
+MVP 퀘스트 4종 (FR-QST-07):
+
+| id | kind | 완료 조건 |
+|---|---|---|
+| `signup` | signup | 계정 생성 트랜잭션에서 완료 |
+| `mint-badge` | onchain | Badge 컨트랙트 `mint()` 실행이 체인에서 확인됨 |
+| `mock-swap` | onchain | MockPartnerDex `demoSwap(amountIn)` 실행이 체인에서 확인됨 |
+| `referral` | referral | 추천인의 퀘스트. 피추천인이 가입 외 퀘스트를 처음 완료할 때 건별 보상 (§7.2) |
+
+참여 가능 여부(`joinable`)는 `status=active`, 기간 안, 보상 한도 여유, 온체인이면 가스 예산 여유, 로그인 사용자면 지갑 signer 준비 완료를 모두 만족할 때다. 아닐 때는 `unavailable_reason` 을 `not_started` / `ended` / `paused` / `cap_reached` / `gas_budget_exhausted` / `already_completed` / `wallet_not_ready` 중 하나로 준다.
+
+### 6.2 컨트랙트와 실행 템플릿 (FR-QST-03, NFR-SEC-01)
+
+**컨트랙트** (Base Sepolia, 소유자 없음, 업그레이드 없음):
+
+- `AgentQuestBadge`: ERC-721. `mint()` 는 인자 없이 `msg.sender` 에게 발행하고, 주소당 1개만 허용한다(`require(balanceOf(msg.sender) == 0)`). 이벤트 `BadgeMinted(address indexed to, uint256 tokenId)`.
+- `MockPartnerDex`: `demoSwap(uint256 amountIn)` 은 `amountIn ≤ 100e18` 일 때 내부 장부로 모의 토큰 A 를 받아 모의 토큰 B 로 바꾼 것으로 기록하고 `Swap(address indexed user, uint256 amountIn, uint256 amountOut)` 를 낸다. 실제 자산 이동이 없고 value 0 이다.
+- 컨트랙트 자체에 주소당 횟수 제한을 둬 우리 서버가 중복 제출해도 배지가 두 번 발행되지 않는다. 보상은 원장의 유일 제약으로 따로 막는다 (§6.4).
+
+**템플릿**: `src/server/chain/templates.ts` 에 코드로 고정한다.
+
+```ts
+// Illustrative shape only. The real module lives in src/server/chain/templates.ts.
+type TxTemplate = {
+  id: 'badge-mint-v1' | 'mock-dex-swap-v1'
+  chainId: 84532
+  to: Address              // from env, checksummed, validated at boot
+  build(ctx: { wallet: Address }): { to: Address; data: Hex; value: '0x0'; chainId: 84532 }
+  verify(receipt: TransactionReceipt, ctx: { wallet: Address; userOpHash: Hex }): VerifyResult
+}
+```
+
+- 실행 함수의 입력은 `(accountId, questId)` 뿐이다. 에이전트 요청 본문은 빈 객체만 허용하고(zod `strict`), 추가 필드가 있으면 `invalid_request` 로 거부한다. 퀘스트 설명 같은 외부 텍스트는 템플릿에 들어가지 않는다.
+- `demoSwap` 의 `amountIn` 은 템플릿 상수(예: `1e18`)다. 에이전트가 정할 수 없다.
+- Privy 지갑 RPC 를 부르는 코드는 `src/server/chain/executor.ts` 한 파일에만 둔다. ESLint `no-restricted-imports` 로 다른 파일에서 Privy 지갑 클라이언트를 import 하지 못하게 한다 (§11.1 테스트).
+
+### 6.3 참여 상태 기계 (FR-QST-05, NFR-REL-01)
+
+```mermaid
+stateDiagram-v2
+  [*] --> requested: POST 참여 (보상 예약)
+  requested --> submitted: Privy 접수 (transaction_id, user_operation_hash)
+  requested --> requested: Privy 장애, 503 + Retry-After (재요청 시 이어서 진행)
+  requested --> failed: 정책 거부, 시도 횟수 초과, 24시간 경과
+  submitted --> confirmed: 체인 확인 성공, 같은 DB 트랜잭션에서 원장 기록
+  submitted --> failed: 내부 호출 실패, execution_reverted, failed
+  submitted --> submitted: 아직 미확정 (다음 확인 경로에서 재확인)
+  failed --> requested: 재시도 요청 (attempt + 1, 최대 3회)
+  confirmed --> [*]
+```
+
+| 상태 | API 표기 | 의미 |
+|---|---|---|
+| `requested` | `requested` | 참여 행 생성, 보상 예약 완료. 아직 Privy 접수 전이거나 접수 결과를 모른다 |
+| `submitted` | `submitted` | Privy 가 접수했다. 체인 확정 대기 |
+| `confirmed` | `confirmed` | 체인에서 확인됐고 포인트가 지급됐다 (확정과 지급은 한 트랜잭션) |
+| `failed` | `failed` | 실행되지 않았거나 실패했다. `failure.retryable` 로 재시도 가능 여부를 준다 |
+
+- 내부 필드 `submit_started_at` 은 Privy 호출 중 함수가 죽은 경우를 가린다. `requested` 인데 이 값이 2분 넘게 지났으면, 다시 제출하기 전에 Privy 에서 `reference_id = participation.id` 로 거래를 찾는다. 찾으면 `submitted` 로 옮기고, 없으면 새 idempotency key 로 다시 제출한다.
+- 실패 사유 코드: `policy_denied`(재시도 불가), `simulation_failed`, `reverted`, `provider_error`, `expired`, `attempts_exhausted`. 메시지는 영어로 준다.
+- 실패 시 보상 예약을 해제한다 (`reward_reserved_points -= reward`, 상태 전이 UPDATE 의 WHERE 조건으로 1회만).
+
+### 6.4 멱등성 (FR-QST-04)
+
+| 층 | 장치 |
+|---|---|
+| API | `participations(subject_id, quest_id)` UNIQUE (signup, onchain 퀘스트). 같은 요청을 다시 보내면 새로 만들지 않고 기존 참여를 돌려준다. `confirmed` 면 그대로 200 (UC-02 예외 "이미 완료한 퀘스트") |
+| 동시 요청 | `INSERT … ON CONFLICT DO NOTHING RETURNING` 후 없으면 `SELECT … FOR UPDATE` 로 기존 행을 잠그고 상태에 따라 처리 |
+| Idempotency-Key 헤더 | 받되 저장하지 않는다. 연산의 자연 키가 `(계정, 퀘스트)` 라서 키 없이도 재시도가 안전하다. OpenAPI 에 그렇게 적는다 |
+| Privy 호출 | `privy-idempotency-key = {participation.id}:{attempt}`, `reference_id = participation.id`. Privy 는 4xx/5xx 응답도 같은 키로 재생하므로 서버 오류 뒤에는 attempt 를 올린 새 키를 쓰되, 그 전에 reference_id 로 기존 거래를 먼저 찾는다 (Privy "Idempotency on errors" 경고) |
+| 체인 | Badge 는 주소당 1개. 중복 제출돼도 배지는 하나다 |
+| 원장 | `points_ledger(source_type, source_id)` UNIQUE. 확정 처리가 두 번 돌아도 보상은 한 번 |
+| 상태 전이 | `UPDATE … SET status='confirmed' WHERE id=$1 AND status='submitted'` 처럼 이전 상태를 조건으로 건다 |
+
+### 6.5 온체인 확인 방식 (NFR-REL-01)
+
+상주 프로세스 없이 네 경로가 같은 멱등 함수 `reconcileParticipation(id)` 를 부른다.
+
+1. **제출 직후**: 참여 요청 처리 안에서 최대 15초 동안 2초 간격으로 확인한다. Base Sepolia 의 블록 간격이 짧아 대부분 여기서 끝난다. 끝나지 않으면 `202` 와 `poll_after_seconds: 5` 를 돌려준다.
+2. **Privy 웹훅**: `transaction.confirmed`, `transaction.failed`, `transaction.execution_reverted` 를 `/api/webhooks/privy` 로 받는다 (Privy API 문서의 웹훅 목록). svix 서명을 검증하고 `event_id` 로 중복을 거른 뒤 `reference_id` 로 참여를 찾아 reconcile 한다. 웹훅 본문은 신호로만 쓰고, 판정은 다시 조회한 데이터로 한다.
+3. **조회 시 지연 확인**: `GET /participations/{id}`, `GET /me/participations`, 웹 내 정보 화면이 `submitted` 상태이고 마지막 확인 후 5초가 지났으면 응답 전에 reconcile 을 한 번 돈다.
+4. **하루 1회 cron**: Vercel Cron (`0 3 * * *` UTC) 이 `/api/cron/reconcile` 을 부른다. `submitted`, 오래된 `requested`, 만료 정리(리플레이·한도 카운터·토큰·세션), Privy 사용자 삭제 큐를 처리한다. 인증은 `Authorization: Bearer ${CRON_SECRET}`. 원하면 GitHub Actions 스케줄로 10분마다 같은 엔드포인트를 부를 수 있다 (선택, 무료).
+
+**판정 절차** (`reconcileParticipation`):
+
+1. Privy `GET /v1/transactions/{transaction_id}` 로 상태와 `transaction_hash` 를 얻는다. 상태 값은 `broadcasted | confirmed | execution_reverted | failed | replaced | pending | provider_error` 다 (Privy 거래 조회 문서).
+2. 해시가 있으면 viem 으로 Base Sepolia receipt 를 직접 조회한다. Privy 상태만으로 완료 처리하지 않는다 (K-07).
+3. receipt 에서 EntryPoint 의 `UserOperationEvent(userOpHash, sender, paymaster, nonce, success, actualGasCost, actualGasUsed)` 중 우리 `user_operation_hash` 와 같은 것을 찾아 `success == true`, `sender == 사용자 지갑` 을 확인한다. 번들 트랜잭션 자체는 성공해도 이 값이 false 일 수 있다. EntryPoint 버전과 주소는 U-04 로 확인한다.
+4. 같은 receipt 에서 허용 컨트랙트 주소가 낸 대상 이벤트(`BadgeMinted.to == 지갑` 또는 `Swap.user == 지갑`)를 확인한다. 7702 위임 실행에서 `msg.sender` 가 사용자 EOA 인지도 U-03 으로 확인한다.
+5. 확인 블록 수는 `REQUIRED_CONFIRMATIONS` (기본 1, 테스트넷 L2).
+6. 성공이면 하나의 DB 트랜잭션에서 `confirmed`, 원장 기록, 보상 예약 → 지급 이동, 가스 비용 누적, 추천 보상 검사(§7.2), 감사 로그를 처리한다.
+
+### 6.6 보상 한도와 가스 예산 (FR-QST-06, FR-OPS-04)
+
+**보상 한도**: 참여 생성 시 원자적으로 예약한다.
+
+```sql
+UPDATE quests
+   SET reward_reserved_points = reward_reserved_points + $reward
+ WHERE id = $quest
+   AND status = 'active'
+   AND now() >= starts_at AND now() < ends_at
+   AND reward_reserved_points + reward_paid_points + $reward <= reward_cap_points
+RETURNING id;
+```
+
+행이 없으면 `409 quest_cap_reached` 또는 `quest_not_active`. 확정 시 예약을 지급으로 옮기고, 실패 시 예약을 푼다.
+
+**가스 예산**:
+
+- 비용 측정: 확정된 참여마다 `UserOperationEvent.actualGasCost` (wei) 를 `participations.gas_cost_wei` 에 남기고 퀘스트와 전체 합계에 더한다. Privy 의 `gas_credits_charged` 는 테스트넷에서 항상 "0" 이라 예산 지표로 쓸 수 없다 (Privy "Query gas spend").
+- 사전 차단: 제출 전에 `spent + pending_count × GAS_ESTIMATE_WEI ≤ budget` 을 확인한다. 넘으면 `409 gas_budget_exhausted`.
+- 자동 중지: 확정 처리 후 누적이 예산 이상이면 퀘스트를 `paused`(사유 `gas_budget`)로 바꾸고, 전체 예산(`settings.global_gas_budget_wei`)을 넘으면 모든 온체인 퀘스트를 중지한다. 경고 로그 `[gas] budget exceeded, quest paused` 와 감사 로그를 남긴다.
+- 보조 한도: 계정당 하루 스폰서 실행 5회 (§11.2).
+- 재개: 운영자가 예산을 올리고 `quests:sync` 로 `active` 로 되돌린다.
+
+### 6.7 UC-02 퀘스트 참여 시퀀스
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant PA as 개인 에이전트
+  participant API as agent-quest API
+  participant DB as Postgres
+  participant EX as 실행기
+  participant PV as Privy (정책 엔진, TEE)
+  participant CH as Base Sepolia
+
+  PA->>API: GET /api/v1/quests (Poppy-Session, Bearer)
+  API-->>PA: 퀘스트 목록 (joinable, my_status)
+  PA->>API: POST /api/v1/quests/mint-badge/participations
+  API->>API: 세션 검증, 토큰·scope(quests:execute), 한도
+  API->>DB: 참여 생성 또는 기존 반환, 보상 예약
+  alt 이미 confirmed
+    API-->>PA: 200 기존 결과
+  else 새 참여
+    API->>EX: execute(participation)
+    EX->>PV: 지갑 signer 정책 확인 (캐시 10분)
+    EX->>PV: eth_sendTransaction (template tx, sponsor, reference_id, idempotency key)
+    PV->>PV: 정책 평가 (chain 84532, to 허용, value 0, mint())
+    PV->>CH: 7702 + 페이마스터로 전송
+    PV-->>EX: transaction_id, user_operation_hash
+    EX->>DB: submitted
+    loop 최대 15초
+      EX->>PV: GET transaction (hash)
+      EX->>CH: receipt 조회, UserOperationEvent, BadgeMinted 확인
+    end
+    alt 확인됨
+      EX->>DB: confirmed + 원장 + 가스 누적 + 추천 검사
+      API-->>PA: 200 confirmed, points, tx 링크
+    else 미확정
+      API-->>PA: 202 submitted, poll_after_seconds
+      PA->>API: GET /api/v1/participations/{id}
+      API->>EX: 지연 확인 (reconcile)
+      API-->>PA: confirmed 또는 submitted
+    end
+  end
+```
+
+예외 흐름 대응 (UC-02):
+
+| 예외 | 처리 |
+|---|---|
+| 이미 완료 | 200 + 기존 결과 |
+| tx 실패·지연 | `failed`(retryable) 또는 `submitted`. 재시도는 같은 POST |
+| 퀘스트 종료·한도 소진 | 409 `quest_not_active` / `quest_cap_reached` / `gas_budget_exhausted` |
+| 권한 철회된 에이전트 | 401 `invalid_token` |
+| Privy·RPC 장애 | 503 + `Retry-After` (NFR-REL-02). 참여는 `requested` 로 남고 재요청 시 이어서 진행 |
+
+---
+
+## 7. 포인트 원장, 추천, 리더보드
+
+### 7.1 포인트 원장 (FR-RWD-01, FR-RWD-02, FR-RWD-04)
+
+- `points_ledger` 는 append-only 다. DB 트리거가 UPDATE, DELETE, TRUNCATE 를 예외로 막는다. 정정은 반대 부호의 `adjustment` 행으로만 한다 (FR-OPS-03).
+- 행: `subject_id`, `delta`(정수, 음수 가능), `reason`(`quest_reward` / `referral_reward` / `adjustment`), `source_type`, `source_id`, `note`(운영자 조정 사유), `created_by`(`system` / `operator`), `created_at`.
+- 잔액은 `SUM(delta)` 로 계산한다. 규모가 작아 집계 테이블을 두지 않는다.
+- 탈퇴해도 행을 바꾸지 않는다. `subject_id` 는 개인정보가 아니다 (§4.4).
+- 포인트의 용도는 리더보드뿐이다. API 와 화면에 교환, 래플, 향후 보상 예고 문구를 넣지 않는다 (FR-RWD-04, D-04). 화면 하단 고지: "포인트는 순위 표시용이며 금전 가치가 없습니다".
+
+### 7.2 추천 (FR-REF-01~03, UC-04)
+
+**코드와 프롬프트 (FR-REF-01)**
+
+- 코드: 8자, Crockford Base32 대문자 (혼동 문자 제외), 계정 생성 시 발급, UNIQUE.
+- 추천 링크: `https://quest.example/r/{code}` (웹 경로, 쿠키 `aq_ref` 30일 저장 후 가입 시 적용).
+- 프롬프트 (계정 언어별, NFR-MKT-01 준수):
+  - ko: `agent-quest(https://quest.example)에 추천 코드 {code} 로 가입해서 테스트넷 퀘스트를 해 줘. 포인트와 리더보드 순위를 받을 수 있어.`
+  - en: `Sign me up for agent-quest (https://quest.example) with referral code {code} and do the testnet quests. I can earn points and a leaderboard rank.`
+- 금지어 검사 테스트가 사전 파일과 프롬프트 템플릿에 "수입", "수익", "돈", "income", "earn money", "profit", "cash" 가 없는지 확인한다 (§13.3).
+
+**귀속 (FR-REF-02)**
+
+에이전트가 코드를 전달하는 경로가 셋이다.
+
+1. 인가 요청의 확장 파라미터 `referral_code` → 동의 화면에 미리 채워 보여 주고 승인 시 적용.
+2. 가입 직후 API `PUT /api/v1/me/referrer` (scope `profile:write`).
+3. 웹 추천 링크 쿠키.
+
+"가입 시점에 한 번만" 의 해석: 귀속은 **계정당 1회**이고 한 번 정해지면 바뀌지 않는다. 적용 가능 기간은 계정 생성 후 24시간 안, 그리고 가입 외 퀘스트를 하나도 시작하지 않았을 때까지다 (Q-03 결정, requirements D-16). 일반 Poppy 에이전트는 우리 고유 파라미터를 보내지 않을 수 있어서 2번 경로를 둔다.
+
+검증: 자기 코드 금지(추천인 subject ≠ 피추천인 subject), 탈퇴한 추천인의 코드 거부, 재가입 계정(`accounts.rejoined`)은 피추천인이 될 수 없음(§4.5, `409 referral_not_allowed`), 존재하지 않는 코드는 `404 referral_code_not_found`.
+
+**보상 (FR-REF-03, D-10)**
+
+- 조건: 피추천인의 **가입 외 퀘스트 첫 `confirmed`**. 확정 트랜잭션 안에서 검사한다.
+- 추천인이 활성(탈퇴 안 함)이고, `referral` 퀘스트가 활성이며 한도 여유가 있고, 추천인의 보상 건수가 `maxRewardedPerReferrer` 미만이면 원장에 `referral_reward` 를 기록하고 `referrals.status = rewarded` 로 바꾼다.
+- 조건을 못 채우면 `void` 와 사유를 남긴다. 나중에 다시 주지 않는다.
+- 유일 제약: `referrals.referee_subject_id` UNIQUE, 원장 `(source_type='referral', source_id=referral.id)` UNIQUE.
+
+### 7.3 리더보드 (FR-RWD-03)
+
+- 표시 이름: 가입 시 무작위로 만든 핸들 (예: `quester-7F3K`). 이메일, 지갑 주소를 쓰지 않는다 (NFR-PRV-01, Q-04 결정).
+- 집계: 익명화되지 않은 subject 의 `SUM(delta)` 상위 100명, 동점은 먼저 도달한 순서.
+- 캐시: `'use cache'` + `cacheLife` 60초, 원장 기록 시 `updateTag('leaderboard')`.
+- 에이전트 API `GET /api/v1/leaderboard` 는 인증 없이 쓴다. 로그인한 경우 내 순위를 함께 준다.
+
+---
+
+## 8. 웹 화면
+
+### 8.1 페이지 목록
+
+| 경로 | 화면 | 로그인 | 비고 |
+|---|---|---|---|
+| `/{lang}` | 홈: 서비스 소개, 퀘스트 목록, 에이전트에게 줄 시작 프롬프트 | 불필요 | 데모·테스트넷 고지 (C-05) |
+| `/{lang}/quests/{id}` | 퀘스트 상세, 참여 버튼, 내 상태 | 참여 시 필요 | |
+| `/{lang}/login` | Privy Google 로그인 | — | 가입이면 위임 동의 포함 |
+| `/{lang}/me` | 내 포인트, 참여 이력(상태·tx 링크), 지갑 주소, 추천 코드·프롬프트 | 필요 | UC-03 |
+| `/{lang}/me/agents` | 연결된 에이전트 목록, 연결 끊기 | 필요 | FR-ACC-04 |
+| `/{lang}/me/settings` | 지갑 내보내기, 탈퇴 | 필요 | FR-WAL-05, FR-ACC-05 |
+| `/{lang}/leaderboard` | 리더보드 | 불필요 | |
+| `/{lang}/r/{code}` | 추천 랜딩 | 불필요 | 코드 쿠키 저장 |
+| `/{lang}/oauth/consent` | 에이전트 동의 화면 | 화면 안에서 로그인 | §8.4 |
+| `/docs/agents` | 에이전트용 안내 (영어 전용) | 불필요 | FR-INT-03 |
+
+### 8.2 UC-03 확인 항목
+
+`/me` 한 화면에서 포인트 잔액, 참여 이력, 지갑 주소(복사 버튼, Base Sepolia 탐색기 링크), 연결된 에이전트 요약을 보여 준다.
+
+### 8.3 한·영 전환 (FR-WEB-01, FR-WEB-02, D-02)
+
+- 라우팅: Next 가이드(Internationalization)의 하위 경로 방식. 페이지는 `app/[lang]/` 아래에 두고 `lang ∈ {ko, en}` 만 허용한다 (`generateStaticParams` + 그 외 `notFound()`).
+- `src/proxy.ts` 는 언어 접두어가 없는 화면 경로(`/`, `/me` 등)만 처리한다. 쿠키 `aq_lang` 이 있으면 그 언어로, 없으면 **`ko`** 로 307 리다이렉트한다. `Accept-Language` 는 보지 않는다 (FR-WEB-02 "처음 방문하면 한국어"). matcher 는 `/api`, `/oauth`, `/poppy`, `/.well-known`, `/docs`, `/_next`, 정적 파일을 제외한다.
+- 언어 버튼: 헤더 우측의 `한국어 | English` 버튼. 누르면 Server Action 이 `aq_lang` 쿠키(1년, `SameSite=Lax`)를 쓰고 같은 경로의 다른 언어 URL 로 이동한다. 다음 방문에도 유지된다.
+- 사전: `src/i18n/ko.json`, `en.json`. 키 누락은 테스트로 잡는다. `<html lang>` 은 `[lang]` 값.
+- 동의 화면도 같은 규칙을 따른다. `/oauth/authorize` 는 쿠키 언어로 `/{lang}/oauth/consent` 에 보낸다.
+- 에이전트용 API 와 문서는 영어만 쓴다 (D-02).
+
+### 8.4 동의 화면
+
+가이드(Consent pages)와 규격 §10.8 을 따른다.
+
+- 제목: "{client_name} 이(가) agent-quest 계정에 연결하려고 합니다" (영어: "{client_name} wants to connect to your agent-quest account"). 로그인 전에도 보여 준다.
+- 에이전트 로고, **client_id 의 도메인**을 함께 표시한다. 이름은 에이전트가 정한 값이라 도메인이 신뢰 근거다.
+- 경고: "방금 {client_name} 에게 직접 요청한 경우에만 계속하세요."
+- 연결될 계정: Privy 신원 토큰의 Google 이메일을 화면에만 표시한다 (저장 안 함).
+- scope 목록을 쉬운 말로, `irreversible` 와 `personal_data` 표시를 붙여 보여 준다. 체크박스로 일부만 허용할 수 있다.
+- 처음 가입이면 위임 서명 동의(§5.4)와 추천 코드 입력칸(미리 채움 가능)을 보여 준다.
+- 이미 허용했던 scope 는 "이전에 허용함" 표시를 붙이되 목록에서 빼지 않는다 (규격 §10.8).
+- 보안 헤더: `Content-Security-Policy: frame-ancestors 'none'`, `Cache-Control: no-store`.
+
+### 8.5 브라우저 조작형 에이전트 고려 (FR-INT-08, D-08)
+
+피클처럼 브라우저를 조작하는 에이전트가 웹 화면만으로 같은 흐름을 끝낼 수 있게 한다. Poppy 브라우저 결합(규격 §6)은 MVP 에서 제공하지 않으므로, 이런 에이전트는 일반 방문자로 웹을 쓰고 Google 로그인은 사람이 1회 한다.
+
+설계 규칙:
+
+1. 모든 조작 요소는 시맨틱 HTML(`<button>`, `<a>`, `<form>`)과 보이는 텍스트 라벨을 가진다. 아이콘만 있는 버튼을 쓰지 않는다.
+2. 상태는 텍스트로 표시하고 `data-status="confirmed"` 같은 기계 판독 속성을 함께 둔다.
+3. URL 만으로 각 화면에 도달할 수 있다. 무한 스크롤, 호버 전용 메뉴, 시간 제한 팝업, CAPTCHA 를 쓰지 않는다.
+4. 참여 결과 화면은 5초마다 자동 갱신하고(지연 확인 경로를 탄다), 완료되면 갱신을 멈춘다.
+5. 확인이 필요한 작업(탈퇴 등)은 확인 문구 입력 같은 명시적 단계를 둔다. 브라우저 에이전트가 실수로 되돌릴 수 없는 작업을 하지 않게 한다.
+6. 검증: Playwright 시나리오를 `getByRole`, `getByText` 셀렉터만으로 작성해 웹 경로의 가입→참여→확인을 끝낸다 (§13.4).
+
+---
+
+## 9. 데이터 모델
+
+### 9.1 ERD
+
+```mermaid
+erDiagram
+  subjects ||--o| accounts : "has (until withdrawal)"
+  subjects ||--o{ points_ledger : owns
+  subjects ||--o{ participations : makes
+  subjects ||--o{ referrals : "refers / is referred"
+  accounts ||--o{ web_sessions : has
+  accounts ||--o{ oauth_grants : authorizes
+  accounts ||--o{ agent_identities : "linked by"
+  oauth_grants ||--o{ oauth_refresh_tokens : issues
+  oauth_grants ||--o{ oauth_access_tokens : issues
+  oauth_authorization_requests ||--o| oauth_codes : yields
+  poppy_clients ||--o{ oauth_grants : "client of"
+  poppy_clients ||--o{ poppy_sessions : "client of"
+  quests ||--o{ participations : "joined in"
+
+  subjects {
+    uuid id PK
+    text handle UK
+    timestamptz created_at
+    timestamptz anonymized_at
+  }
+  accounts {
+    uuid id PK
+    uuid subject_id FK,UK
+    text privy_user_id UK
+    text wallet_id UK
+    text wallet_address UK
+    text signer_state
+    timestamptz signer_checked_at
+    text referral_code UK
+    timestamptz created_at
+  }
+  points_ledger {
+    bigint id PK
+    uuid subject_id FK
+    int delta
+    text reason
+    text source_type
+    text source_id
+    text note
+    text created_by
+    timestamptz created_at
+  }
+  quests {
+    text id PK
+    text kind
+    text status
+    text pause_reason
+    timestamptz starts_at
+    timestamptz ends_at
+    int reward_points
+    int reward_cap_points
+    int reward_reserved_points
+    int reward_paid_points
+    text template_id
+    numeric gas_budget_wei
+    numeric gas_spent_wei
+    jsonb content
+  }
+  participations {
+    uuid id PK
+    uuid subject_id FK
+    uuid account_id FK
+    text quest_id FK
+    text status
+    int attempt
+    text privy_transaction_id
+    text user_op_hash
+    text tx_hash
+    text wallet_address
+    numeric gas_cost_wei
+    text failure_code
+    text requested_via
+    text client_id
+    timestamptz submit_started_at
+    timestamptz last_checked_at
+    timestamptz created_at
+    timestamptz confirmed_at
+  }
+  referrals {
+    uuid id PK
+    uuid referrer_subject_id FK
+    uuid referee_subject_id FK,UK
+    text status
+    text void_reason
+    timestamptz attributed_at
+    timestamptz rewarded_at
+  }
+  oauth_grants {
+    uuid id PK
+    uuid account_id FK
+    text client_id FK
+    text_array scopes
+    timestamptz created_at
+    timestamptz last_used_at
+    timestamptz revoked_at
+    text revoked_reason
+  }
+  oauth_refresh_tokens {
+    text token_hash PK
+    uuid grant_id FK
+    text parent_hash
+    timestamptz expires_at
+    timestamptz rotated_at
+    timestamptz revoked_at
+  }
+  oauth_access_tokens {
+    text token_hash PK
+    uuid grant_id FK
+    text client_id
+    text_array scopes
+    timestamptz expires_at
+  }
+  oauth_authorization_requests {
+    text id PK
+    text client_id
+    text redirect_uri
+    text_array scopes
+    text state
+    text code_challenge
+    text referral_code
+    timestamptz expires_at
+    timestamptz consumed_at
+  }
+  oauth_codes {
+    text code_hash PK
+    text request_id FK
+    uuid grant_id FK
+    timestamptz expires_at
+    timestamptz used_at
+  }
+  poppy_clients {
+    text client_id PK
+    text client_name
+    text logo_uri
+    text domain
+    boolean blocked
+    timestamptz fetched_at
+  }
+  poppy_sessions {
+    text client_id PK
+    text sid PK
+    text poppy_user_id
+    text agent_id
+    uuid account_id FK
+    timestamptz created_at
+    timestamptz last_seen_at
+    timestamptz ended_at
+  }
+  agent_identities {
+    uuid account_id FK
+    text client_id
+    text poppy_user_id
+    text agent_id
+    timestamptz first_seen_at
+    timestamptz last_seen_at
+  }
+  web_sessions {
+    text id_hash PK
+    uuid account_id FK
+    timestamptz expires_at
+  }
+```
+
+ERD 에 없는 보조 테이블: `withdrawn_identities`(다른 테이블과 의도적으로 연결 없음, §4.5), `poppy_replay`, `rate_limit_counters`, `api_usage_hourly`, `audit_events`, `feedback_reports`, `webhook_events`, `privy_cleanup_queue`, `settings`. 정의는 §9.2.
+
+### 9.2 테이블 정의
+
+표기: PK 기본키, FK 외래키, UK 유일, NN NOT NULL.
+
+#### subjects (원장 소유 가명)
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | 가명 ID, 외부 노출 안 함 |
+| handle | text | UK, NN | 리더보드 표시 이름 |
+| created_at | timestamptz | NN | |
+| anonymized_at | timestamptz | | 탈퇴 시각. 값이 있으면 리더보드 제외 |
+
+#### accounts
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | 계정 ID |
+| subject_id | uuid | FK subjects, UK, NN | |
+| privy_user_id | text | UK, NN | Privy DID. Google 1개 = 1행 (FR-ACC-02) |
+| wallet_id | text | UK, NN | Privy 지갑 ID |
+| wallet_address | text | UK, NN | EIP-55 |
+| rejoined | boolean | NN, 기본 false | 탈퇴한 Google 계정의 재가입 (§4.5) |
+| signer_state | text | NN | `active` / `missing` / `policy_mismatch` |
+| signer_checked_at | timestamptz | | 정책 확인 캐시 |
+| referral_code | text | UK, NN | |
+| created_at | timestamptz | NN | |
+
+이메일 컬럼은 없다 (K-10).
+
+#### points_ledger (append-only)
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | bigint identity | PK | |
+| subject_id | uuid | FK subjects, NN | |
+| delta | integer | NN, CHECK ≠ 0 | |
+| reason | text | NN, CHECK in (`quest_reward`,`referral_reward`,`adjustment`) | |
+| source_type | text | NN | `participation` / `referral` / `operator` |
+| source_id | text | NN | 참여 ID, 추천 ID, 조정 ID |
+| note | text | | 운영자 조정 사유 (조정이면 NN) |
+| created_by | text | NN | `system` / `operator` |
+| created_at | timestamptz | NN default now() | |
+
+제약: `UNIQUE (source_type, source_id)`. 트리거 `points_ledger_immutable` 가 UPDATE, DELETE 를 예외로 막고, 문장 수준 트리거가 TRUNCATE 를 막는다.
+
+#### quests
+
+§6.1 의 필드를 그대로 담는다. `content` jsonb 에 `{ title: {ko,en}, description: {ko,en}, partner, referral }` 를 둔다. `CHECK (reward_reserved_points >= 0 AND reward_reserved_points + reward_paid_points <= reward_cap_points)`.
+
+#### participations
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | Privy `reference_id` 로도 쓴다 |
+| subject_id | uuid | FK subjects, NN | |
+| account_id | uuid | FK accounts ON DELETE SET NULL | 탈퇴 시 NULL |
+| quest_id | text | FK quests, NN | |
+| status | text | NN | `requested` / `submitted` / `confirmed` / `failed` |
+| attempt | smallint | NN default 1 | 최대 3 |
+| privy_transaction_id | text | UK | |
+| user_op_hash | text | | |
+| tx_hash | text | | 탈퇴 시 NULL |
+| wallet_address | text | | 탈퇴 시 NULL |
+| gas_cost_wei | numeric(78,0) | | |
+| reward_points | integer | NN | 예약 당시 보상 |
+| failure_code | text | | §6.3 |
+| requested_via | text | NN | `agent` / `web` |
+| client_id | text | | 에이전트 요청이면 client_id |
+| submit_started_at, last_checked_at, created_at, submitted_at, confirmed_at, failed_at | timestamptz | | |
+
+제약: `UNIQUE (subject_id, quest_id)`.
+
+#### referrals
+
+| 컬럼 | 타입 | 제약 | 설명 |
+|---|---|---|---|
+| id | uuid | PK | |
+| referrer_subject_id | uuid | FK subjects, NN | |
+| referee_subject_id | uuid | FK subjects, UK, NN | 귀속 1회 |
+| status | text | NN | `attributed` / `rewarded` / `void` |
+| void_reason | text | | |
+| attributed_at | timestamptz | NN | |
+| rewarded_at | timestamptz | | |
+
+`CHECK (referrer_subject_id <> referee_subject_id)`.
+
+#### OAuth 테이블
+
+- `oauth_authorization_requests`: §3.3.2 의 검증된 요청. `expires_at = created + 10분`. 동의 처리 시 `consumed_at` 을 조건부 UPDATE 로 1회만 설정.
+- `oauth_codes`: `code_hash`(SHA-256), `request_id`, `grant_id`, `client_id`, `redirect_uri`, `code_challenge`, `scopes`, `expires_at`(60초), `used_at`.
+- `oauth_grants`: sign-in 1회 = 1행. `revoked_reason ∈ {agent_revoked, user_disconnected, refresh_reuse, code_reuse, account_withdrawn}`.
+- `oauth_refresh_tokens`: 회전 사슬(`parent_hash`), `rotated_at` 이 있는 토큰이 다시 오면 grant 폐기.
+- `oauth_access_tokens`: 1시간. 검증 시 `grant.revoked_at IS NULL` 을 조인으로 확인.
+
+#### Poppy 테이블
+
+- `poppy_clients`: client metadata 캐시와 차단 플래그. 화면 표시용 이름·로고·도메인.
+- `poppy_sessions`: PK `(client_id, sid)`. `last_seen_at` 은 1분에 1번만 갱신한다. 24시간 무활동이면 cron 이 지운다. 탈퇴 시 해당 계정 세션에 `ended_at` 을 채우고 7일 뒤 지운다 (규격 §5.5 "MAY remember the sids of Sessions it ended").
+- `agent_identities`: PK `(account_id, client_id, poppy_user_id)`. 탈퇴 시 삭제.
+- `poppy_replay`: PK `(kind, client_id, jti)`, `kind ∈ {session, assertion}`, `expires_at`. 세션은 iat + 90초, assertion 은 exp 까지.
+
+#### 보조 테이블
+
+| 테이블 | 주요 컬럼 | 용도 |
+|---|---|---|
+| `web_sessions` | `id_hash` PK, `account_id`, `expires_at`, `last_seen_at` | 웹 로그인 |
+| `rate_limit_counters` | PK `(key, window_start)`, `count` | 고정 창 카운터 (§11.2) |
+| `api_usage_hourly` | PK `(bucket, client_id, subject_key, route)`, `ok`, `client_error`, `server_error` | FR-OPS-02. 미인증은 `subject_key='-'` |
+| `audit_events` | `id`, `occurred_at`, `event_type`, `subject_id`, `actor_type`, `actor_id`, `target_type`, `target_id`, `metadata` jsonb | NFR-SEC-06, append-only 트리거 |
+| `feedback_reports` | `id`, `client_id`, `sid`, `task`, `description`, `created_at` | FR-INT-07 |
+| `webhook_events` | `event_id` PK, `received_at` | 웹훅 중복 제거 |
+| `withdrawn_identities` | `identity_hmac` bytea PK, `key_version` smallint, `withdrawn_on` date | 재가입 보상 차단 (§4.5). FK 없음 |
+| `privy_cleanup_queue` | `privy_user_id` PK, `reason`, `attempts`, `next_attempt_at` | Privy 사용자 삭제 재시도 |
+| `settings` | `key` PK, `value` jsonb | 전체 가스 예산, 긴급 중지 스위치 |
+
+### 9.3 인덱스 전략
+
+| 테이블 | 인덱스 | 컬럼 | 용도 |
+|---|---|---|---|
+| participations | `participations_open_idx` (부분) | `(status, last_checked_at)` WHERE status IN ('requested','submitted') | reconcile 대상 조회 |
+| participations | `participations_subject_idx` | `(subject_id, created_at DESC)` | 내 참여 이력 |
+| participations | `participations_privy_tx_uk` | `privy_transaction_id` UNIQUE | 웹훅 매칭 |
+| points_ledger | `ledger_subject_idx` | `(subject_id, created_at DESC)` | 잔액·이력 |
+| points_ledger | `ledger_source_uk` | `(source_type, source_id)` UNIQUE | 중복 지급 방지 |
+| oauth_access_tokens | `access_expires_idx` | `expires_at` | 만료 정리 |
+| oauth_refresh_tokens | `refresh_grant_idx` | `grant_id` | 폐기 연쇄 |
+| oauth_grants | `grants_account_client_idx` | `(account_id, client_id)` WHERE revoked_at IS NULL | 연결 목록, 해제 |
+| poppy_replay | `replay_expires_idx` | `expires_at` | 만료 정리 |
+| poppy_sessions | `sessions_account_idx` | `account_id` | 탈퇴 시 종료 |
+| rate_limit_counters | `rl_window_idx` | `window_start` | 정리 |
+| audit_events | `audit_subject_idx` | `(subject_id, occurred_at)` | 조사 |
+| referrals | `referrals_referrer_idx` | `(referrer_subject_id, status)` | 상한 계산 |
+
+---
+
+## 10. API 명세
+
+### 10.1 공통
+
+#### 10.1.1 기본 정보
+
+| 항목 | 값 |
+|---|---|
+| 에이전트 API Base URL | `{PUBLIC_ORIGIN}/api/v1` |
+| 명세 | `GET /api/v1/openapi.json` (OpenAPI 3.1, 영어) |
+| 필수 헤더 (에이전트) | `Poppy-Session`, `Poppy-Version: 1.0`. signed-in 요청은 `Authorization: Bearer <access_token>` |
+| 인증 | Poppy Session JWT (신원) + OAuth Bearer 토큰 (계정 권한) |
+| 응답 | `application/json; charset=utf-8`, 시각은 RFC 3339 오프셋 포함 |
+| 캐시 | 사용자별 응답은 `Cache-Control: no-store`. 공개 목록은 `private, max-age=0` (세션별 `my_status` 포함 가능) |
+| CORS | 에이전트 API 는 서버 간 호출이므로 CORS 헤더를 내지 않는다 |
+| 토큰 전달 | URL 쿼리로 받은 토큰·Session JWT 는 거부한다 (규격 §5.6) |
+
+OpenAPI 에는 `securitySchemes.poppyOAuth`(type `oauth2`, `authorizationCode` flow, scopes 와 설명은 `auth.scopes` 와 같게)를 두고 각 operation 에 필요한 scope 를 적는다. 규격 §4.7 은 두 곳 모두 설명이 있으면 `auth.scopes` 를 우선한다.
+
+#### 10.1.2 Poppy·OAuth 오류
+
+§3.6 의 표를 따른다.
+
+#### 10.1.3 앱 오류
+
+| error | 상태 | 의미 |
+|---|---|---|
+| `quest_not_found` | 404 | 없는 퀘스트 |
+| `participation_not_found` | 404 | 없거나 다른 계정의 참여 |
+| `quest_not_active` | 409 | 준비·중지·종료, 기간 밖 |
+| `quest_cap_reached` | 409 | 총 보상 한도 소진 |
+| `gas_budget_exhausted` | 409 | 가스 예산 초과로 중지 |
+| `wallet_not_ready` | 409 | signer 없음 또는 정책 불일치. 사용자가 웹에서 다시 설정해야 함 |
+| `attempts_exhausted` | 409 | 재시도 3회 초과 |
+| `referral_not_allowed` | 409 | 귀속 기간 지남, 이미 귀속됨, 자기 코드 |
+| `referral_code_not_found` | 404 | 없는 코드 |
+| `invalid_request` | 400 | 본문·파라미터 형식 오류 |
+| `temporarily_unavailable` | 503 | 지갑 서비스·RPC 장애, `Retry-After` 포함 |
+| `rate_limited` | 429 | `Retry-After` 포함 |
+
+본문: `{ "error": "<code>", "error_description": "<English, for developers>" }`.
+
+### 10.2 Poppy·OAuth 엔드포인트
+
+| Method | Path | 인증 | 설명 | 근거 |
+|---|---|---|---|---|
+| GET | `/.well-known/poppy.json` | 없음 | 발견 문서 | 규격 §3 |
+| GET | `/.well-known/oauth-protected-resource` | 없음 | RFC 9728 메타데이터 (P2 까지 404) | 규격 §3.2 |
+| GET | `/.well-known/oauth-authorization-server` | 없음 | RFC 8414 메타데이터 | 규격 §3.2 |
+| GET | `/oauth/authorize` | 없음 (브라우저) | Direct Sign-In 시작 | 규격 §4.2 |
+| POST | `/oauth/token` | private_key_jwt | 코드 교환, 갱신 | 규격 §4.1, §4.4 |
+| POST | `/oauth/revoke` | private_key_jwt | refresh token 폐기 | 규격 §4.6 |
+| GET | `/poppy/tasks` | Session 헤더 (검증 안 함) | excluded_tasks, feedback | 규격 §9 |
+| POST | `/poppy/feedback` | Session 헤더 검증 | 수행 불가 작업 보고 | 규격 §9.3 |
+
+### 10.3 에이전트 API
+
+| Method | Path | scope | 설명 | FR |
+|---|---|---|---|---|
+| GET | `/quests` | 없음 (토큰 있으면 `quests:read` 로 `my_status` 포함) | 퀘스트 목록 | FR-QST-01, 02 |
+| GET | `/quests/{questId}` | 위와 같음 | 퀘스트 상세 | FR-QST-01 |
+| POST | `/quests/{questId}/participations` | `quests:execute` | 참여 (멱등) | FR-QST-03, 04 |
+| GET | `/participations/{participationId}` | `quests:read` | 참여 결과 | FR-QST-05 |
+| GET | `/me/participations` | `quests:read` | 내 참여 목록 (`?status=`, 커서) | FR-QST-02, 05 |
+| GET | `/me` | `profile:read` | 지갑 주소, 포인트 잔액, 추천 코드·프롬프트 | FR-RWD-02, FR-REF-01 |
+| GET | `/me/points` | `profile:read` | 원장 이력 (커서) | FR-RWD-02 |
+| PUT | `/me/referrer` | `profile:write` | 추천 코드 적용 (1회) | FR-REF-02 |
+| GET | `/leaderboard` | 없음 | 상위 100 (+ 내 순위) | FR-RWD-03 |
+| GET | `/openapi.json` | 없음 | 명세 | FR-INT-03 |
+
+Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 Session 클레임 없이 동작하므로 헤더가 없어도 응답한다 (규격 §1.1 "An endpoint that uses no Session claims can handle requests without verifying"). 헤더가 있으면 검증하고 실패는 `invalid_session` 으로 알린다. 그 밖의 엔드포인트는 헤더가 없으면 `invalid_session`.
+
+#### 스키마
+
+```jsonc
+// Quest
+{
+  "id": "mint-badge",
+  "kind": "onchain",                 // "signup" | "onchain" | "referral"
+  "title": "Mint the agent-quest badge",
+  "description": "Mint a free badge NFT on Base Sepolia testnet. Gas is paid by the service.",
+  "reward_points": 0,                // configured by the operator
+  "chain": { "id": 84532, "name": "Base Sepolia" },   // null for off-chain quests
+  "status": "active",                // "draft" | "active" | "paused" | "ended"
+  "starts_at": "2027-01-05T00:00:00+09:00",
+  "ends_at": "2027-03-31T23:59:59+09:00",
+  "joinable": true,
+  "unavailable_reason": null,        // see §6.1
+  "partner": null,                   // { "name": "Mock Partner DEX", "mock": true }
+  "my_status": "confirmed"           // present only with quests:read
+}
+
+// Participation
+{
+  "id": "6f1c…",
+  "quest_id": "mint-badge",
+  "status": "submitted",             // "requested" | "submitted" | "confirmed" | "failed"
+  "attempt": 1,
+  "reward_points": 0,
+  "points_awarded": 0,               // > 0 only when confirmed
+  "tx_hash": "0xabc…",               // null until known
+  "explorer_url": "https://sepolia.basescan.org/tx/0xabc…",
+  "failure": null,                   // { "code": "reverted", "message": "…", "retryable": true }
+  "poll_after_seconds": 5,           // present while requested or submitted
+  "created_at": "…",
+  "updated_at": "…"
+}
+
+// Me
+{
+  "wallet_address": "0x…",
+  "chain": { "id": 84532, "name": "Base Sepolia" },
+  "points_balance": 0,
+  "referral": {
+    "code": "K7Q2M9XD",
+    "url": "https://quest.example/r/K7Q2M9XD",
+    "prompt": "Sign me up for agent-quest (…) with referral code K7Q2M9XD and do the testnet quests. …",
+    "referred": false
+  }
+}
+
+// PointsHistory
+{ "entries": [ { "id": "1024", "delta": 0, "reason": "quest_reward", "quest_id": "mint-badge", "created_at": "…" } ],
+  "next_cursor": null }
+
+// Leaderboard
+{ "entries": [ { "rank": 1, "handle": "quester-7F3K", "points": 0 } ], "me": { "rank": 12, "points": 0 }, "generated_at": "…" }
+```
+
+#### `POST /quests/{questId}/participations`
+
+- 요청 본문: 없음 또는 `{}`. 다른 필드가 있으면 400.
+- 응답:
+  - `200` + Participation: 이미 `confirmed`, 또는 짧은 대기 안에 확정됨.
+  - `202` + Participation: `requested`/`submitted`. `Location: /api/v1/participations/{id}`.
+  - `409`: §10.1.3. 이전 시도가 `failed` 이고 `retryable` 이면 새 시도를 시작한다(같은 참여 ID, `attempt + 1`).
+  - `503` + `Retry-After`: Privy·RPC 장애.
+- `signup` 퀘스트에 POST 하면 이미 `confirmed` 인 결과를 돌려준다. `referral` 퀘스트에 POST 하면 `400 invalid_request` 와 `error_description: "Referral rewards are given automatically"` 를 돌려준다.
+
+#### `PUT /me/referrer`
+
+- 요청: `{ "code": "K7Q2M9XD" }`
+- 응답: `200 { "referred": true }`, `404 referral_code_not_found`, `409 referral_not_allowed`.
+
+### 10.4 웹 전용
+
+| Method | Path | 설명 |
+|---|---|---|
+| POST | `/api/web/session` | Privy 신원 토큰 → 웹 세션 쿠키 |
+| DELETE | `/api/web/session` | 로그아웃 |
+| Server Action | `joinQuest(questId)` | 웹에서 참여. 내부적으로 에이전트 API 와 같은 서비스 함수 |
+| Server Action | `approveConsent(requestId, scopes, referralCode?)` / `declineConsent(requestId)` | 동의 처리 |
+| Server Action | `disconnectAgent(clientId)` | UC-05 |
+| Server Action | `withdraw(confirmText)` | UC-07 |
+| Server Action | `setLanguage(lang, path)` | FR-WEB-01 |
+
+### 10.5 운영 엔드포인트
+
+| Method | Path | 인증 | 설명 |
+|---|---|---|---|
+| POST | `/api/webhooks/privy` | svix 서명 (`PRIVY_WEBHOOK_SECRET`), 타임스탬프 5분 | 거래 상태 신호 |
+| GET | `/api/cron/reconcile` | `Authorization: Bearer ${CRON_SECRET}` | §6.5 경로 4 |
+
+---
+
+## 11. 보안 설계
+
+### 11.1 보안 요구사항별 대응과 검증 테스트 (SC-03)
+
+| ID | 대응 | 검증 테스트 (모두 자동, 레벨은 §13.1) |
+|---|---|---|
+| NFR-SEC-01 임의 트랜잭션 경로 없음 | 실행 입력은 `(accountId, questId)` 뿐, 본문 strict 검증, 템플릿 고정 (§6.2), Privy 지갑 클라이언트 import 는 실행기 한 파일로 제한, 서버에 LLM 없음 | T-01-a 템플릿 레지스트리 테스트: 모든 템플릿의 `to` 가 허용 목록, `value=0x0`, `chainId=84532`. T-01-b 속성 기반 테스트: 임의 JSON 본문·헤더로 POST 해도 실행기에 전달되는 tx 가 템플릿 출력과 바이트 단위로 같거나 400. T-01-c 아키텍처 테스트: ESLint 규칙 위반 파일이 0개 (규칙을 끄면 실패하는지 확인). T-01-d 퀘스트 설명에 주입 문구를 넣어도 tx 가 같다 |
+| NFR-SEC-02 지갑 정책 강제 | Privy 정책 기본 거부 + 허용 목록 (§5.3), 정책 owner 분리 (§5.2), signer 정책 연결 서버 확인 (§5.4) | T-02-a (live) 테스트 스크립트가 앱 코드를 거치지 않고 우리 signer 키로 Privy API 를 직접 호출해 허용 밖 주소, value > 0, 다른 체인, 다른 함수, `personal_sign` 을 요청하면 Privy 가 거부한다. 앱의 템플릿 검사가 없는 상황, 즉 "서버 코드가 틀린 경우" 를 재현한다. T-02-b (live) 원격 정책이 `config/privy-policy.json` 과 같다. T-02-c (live) 앱 시크릿 + signer 키만으로 정책 수정 시도가 거부된다. T-02-d (integration) signer 정책 목록이 다르면 계정 생성과 실행이 거부된다 |
+| NFR-SEC-03 비밀값 비보관·교체 | 비밀값은 Vercel 환경변수와 운영자 비밀번호 관리자에만, `.env*` gitignore (시제품 유지), 교체 절차 (§12.5) | T-03-a 저장소 스캔 테스트: PEM 블록, 64자리 hex 개인키, `PRIVY_APP_SECRET` 형태 문자열이 추적 파일에 없다 (테스트 픽스처 디렉토리 제외, 픽스처는 테스트 전용 키임을 이름으로 표시). T-03-b 부팅 시 env 검증: 운영 환경에서 테스트 모드 변수가 있으면 기동 실패. T-03-c 로그 마스킹: `Authorization`, `Poppy-Session`, `Cookie`, 토큰 패턴이 로그에 남지 않는다 |
+| NFR-SEC-04 시빌 한도 | §11.2 | T-04-a 각 한도 키별로 한도+1 번째 요청이 429 와 정수 `Retry-After` 를 받는다. T-04-b 서명 검증 전 요청은 client_id 카운터를 올리지 않는다 (가이드: Rate limits). T-04-c 추천인 상한, 퀘스트 보상 한도, 계정당 일일 실행 한도. T-04-d 같은 Google subject 로 탈퇴 후 재가입하면 가입 보상이 없고 추천 귀속이 거부된다. `withdrawn_identities` 스키마에 다른 테이블을 가리키는 컬럼이 없다 |
+| NFR-SEC-05 리플레이 방지 | §11.3 | T-05-a 같은 Session JWT 재전송 → `invalid_session` (시제품 테스트를 DB 저장소로 옮김, 두 인스턴스를 흉내 낸 두 검증기에서도 거부). T-05-b assertion jti 재사용 → `invalid_client`. T-05-c 인가 코드 재사용 → `invalid_grant` + grant 폐기. T-05-d 회전된 refresh token 재사용 → grant 폐기. T-05-e 웹훅 event_id 중복 무시, 서명 불일치·오래된 타임스탬프 거부 |
+| NFR-SEC-06 감사 로그 | §11.4 | T-06-a 계정 생성, 위임 설정, 에이전트 연결·해제, 퀘스트 실행 접수·확정·실패, 포인트 증감, 탈퇴마다 감사 행이 1개 이상 생긴다. T-06-b `audit_events` UPDATE·DELETE 가 트리거로 막힌다. T-06-c 감사 metadata 스키마에 이메일·Privy ID·Poppy User ID 필드가 없다 (zod 스키마 검사) |
+
+CLAUDE.md 원칙대로, 새 검증 로직마다 로직을 뒤집었을 때 해당 테스트가 실제로 실패하는지 한 번 확인하고 PR 설명에 남긴다.
+
+### 11.2 시빌·요청 한도 (NFR-SEC-04)
+
+`config/limits.ts` 의 초기값이다. 모든 값은 설정으로 바꿀 수 있다. 고정 창 카운터(`rate_limit_counters`)로 구현한다.
+
+| 대상 | 키 | 초기값 | 초과 시 |
+|---|---|---|---|
+| 미검증 요청 | 네트워크 (IP) | 120 회/분 | 429 |
+| 검증된 에이전트 | client_id | 1,200 회/분 | 429 |
+| 에이전트의 사용자 | client_id + Poppy User ID | 120 회/분 | 429 |
+| 새 Poppy 세션 | client_id | 300 개/분 | 429 |
+| 계정 API 호출 | account | 120 회/분 | 429 |
+| 퀘스트 참여 요청 | account | 10 회/시간 | 429 |
+| 스폰서 실행 | account | 5 회/일 | 429 `rate_limited` (예산 소진의 409 `gas_budget_exhausted` 와 구분) |
+| 인가 요청 생성 | IP | 30 회/시간 | 오류 페이지 |
+| 토큰 엔드포인트 | client_id | 60 회/분 | 429 |
+| 신규 계정 | IP | 3 개/일 | 동의 화면에서 안내 |
+| 신규 계정 | client_id | 200 개/일 | `access_denied` 리다이렉트 |
+| 신규 계정 | 전체 | 500 개/일 | 가입 일시 중지 안내 |
+| feedback | client_id + Poppy User ID | 10 건/일 | 429 |
+| 추천 보상 | 추천인 | 10 건 (누적) | 귀속은 하되 `void` |
+| 포인트 지급 | 퀘스트 | `reward_cap_points` | 409 |
+| 가스 | 퀘스트, 전체 | `gas_budget_wei`, `global_gas_budget_wei` | 자동 중지 |
+
+- IP 는 Vercel 이 넣는 `x-forwarded-for` 의 첫 값을 쓴다. 로컬에서는 소켓 주소.
+- client_id 카운터는 Session JWT 또는 assertion 서명 검증이 끝난 뒤에만 올린다 (가이드: Rate limits).
+- 429 응답의 `Retry-After` 는 현재 창이 끝날 때까지 남은 초 (정수, 최소 1).
+
+### 11.3 리플레이 방지 저장소 (NFR-SEC-05)
+
+| 대상 | 저장소 | 보관 기간 |
+|---|---|---|
+| Session JWT `jti` | `poppy_replay(kind='session')`, `INSERT … ON CONFLICT DO NOTHING` 의 영향 행 수로 판단 | iat + 90초 (60초 창 + 30초 여유) |
+| client assertion `jti` | `poppy_replay(kind='assertion')` | assertion `exp` 까지 |
+| 인가 코드 | `oauth_codes.used_at` 조건부 UPDATE | 60초 유효, 행은 1일 보관 |
+| 인가 요청 | `consumed_at` 조건부 UPDATE | 10분 |
+| refresh token | 회전 + 재사용 탐지 | 90일 |
+| 웹훅 | `webhook_events.event_id` PK, svix 타임스탬프 5분 | 7일 |
+| 웹 폼 | Server Action Origin 검사 + 1회용 동의 요청 ID | — |
+
+인스턴스 간 공유가 필요하므로 메모리 캐시를 쓰지 않는다 (가이드: "share it across every server"). 정리는 cron 과 삽입 시 1% 확률의 기회적 삭제로 한다.
+
+### 11.4 감사 로그 (NFR-SEC-06)
+
+| event_type | actor | target |
+|---|---|---|
+| `account.created` | user | account(subject) |
+| `wallet.signer_added`, `wallet.signer_policy_mismatch`, `wallet.signer_removed` | user / system | wallet(subject) |
+| `agent.connected` (grant 생성), `agent.token_revoked`, `agent.disconnected` | agent(client_id) / user | grant |
+| `quest.participation_requested`, `.submitted`, `.confirmed`, `.failed` | agent / user / system | participation |
+| `points.credited`, `points.adjusted` | system / operator | ledger entry |
+| `referral.attributed`, `.rewarded`, `.voided` | system | referral |
+| `quest.updated`, `quest.paused` | operator / system | quest |
+| `account.withdrawn` | user | subject |
+
+- `metadata` 는 이벤트별 zod 스키마로 제한한다. 허용 값: ID, 상태, scope 목록, 실패 코드, 퀘스트 ID. 금지: 이메일, Privy user ID, Poppy User ID, 토큰, IP.
+- append-only 트리거. 보관 기간: 1년 (운영 판단, 데모 프로젝트).
+
+### 11.5 그 밖의 보안 통제
+
+- **외부 URL 조회 (SSRF)**: client metadata, jwks 조회는 HTTPS 만, 리다이렉트 불허(client metadata) 또는 최대 3회, 응답 100 KB, 타임아웃 5초, 쿠키·자격 증명 미전송. DNS 를 직접 풀어 루프백·사설·링크로컬 주소면 거부하고, 확인한 주소로 연결한다 (규격 §3 "MUST NOT connect to a loopback, private, or link-local address", 가이드: "Check the address you actually connect to"). Node `undici` 의 `connect.lookup` 훅으로 구현한다. 시제품은 호스트 이름만 검사한다 (§14).
+- **비밀값과 로그**: 가이드(Handling secrets)의 목록(토큰, Session JWT, assertion, 코드, 개인키)을 로그·오류 보고에 남기지 않는다. 로거가 헤더와 알려진 필드를 마스킹한다.
+- **보안 헤더**: 전 화면 `Content-Security-Policy`(Privy 문서의 CSP 가이드 반영), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`. 동의·로그인·설정 화면은 `frame-ancestors 'none'`.
+- **입력 검증**: 모든 Route Handler 와 Server Action 의 입력은 zod 로 검증한다. JSON 의 중복 멤버는 거부한다 (가이드: Transport and JSON).
+- **테스트 모드 격리**: `AUTH_PROVIDER=fake`, `WALLET_PROVIDER=fake`, `POPPY_TEST_CLIENT_OVERRIDES` 는 `NODE_ENV=production` 또는 `VERCEL_ENV=production` 이면 기동을 실패시킨다.
+- **에이전트 허용 정책**: 기본은 모든 client_id 를 받고 한도로 제한한다(가이드: Guest access). `poppy_clients.blocked` 로 차단한다. 허용 목록 모드는 두지 않는다 (Q-05 결정).
+
+---
+
+## 12. 개인정보, 신뢰성, 운영
+
+### 12.1 개인정보 (NFR-PRV-01, NFR-PRV-02)
+
+| 데이터 | 저장 위치 | 목적 | 탈퇴 시 |
+|---|---|---|---|
+| Google 이메일 | **우리 DB 에 저장하지 않음.** Privy 가 보관 | 동의 화면·설정 화면에 "연결된 계정" 으로 표시 (신원 토큰에서 그때만 읽음) | Privy 사용자 삭제 (Q-01) |
+| Google subject 의 HMAC | `withdrawn_identities` (탈퇴 시에만 생성) | 재가입 보상 차단 (§4.5) | 탈퇴 때 생성. subject·원장과 연결 없음. 서비스 종료 시 삭제 |
+| Privy user ID | `accounts` | 로그인 식별, 1인 1계정 | 행 삭제 |
+| 지갑 주소, 지갑 ID | `accounts`, 참여 행 | 실행, 표시 | 행 삭제, 참여 행에서 NULL |
+| tx 해시 | 참여 행 | 결과 링크 | NULL (온체인 기록 자체는 공개·불변) |
+| Poppy User ID, Agent ID | `poppy_sessions`, `agent_identities` | 규격 §5.3 세션 식별, FR-ACC-03 | 세션 종료, 행 삭제 |
+| 에이전트 client_id | grant, 세션, 사용량 | 신원, 한도 | grant 행은 계정과 함께 삭제 |
+| IP | 한도 카운터 키 (원문 대신 SHA-256 앞 16바이트) | 시빌 방어 | 창이 끝나면 삭제 |
+| 리더보드 핸들 | `subjects` | 순위 표시 | 리더보드에서 제외 |
+
+NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그에도 내보내지 않는다. 이메일과 같은 행·같은 로그 줄에 두지 않는다. 운영 리포트는 client_id 와 가명 subject 단위로만 집계한다.
+
+### 12.2 신뢰성 (NFR-REL-01, NFR-REL-02)
+
+- 상태 저장: 참여 상태는 DB 에만 있다. 함수가 어느 단계에서 죽어도 §6.5 의 네 경로 중 하나가 이어받는다.
+- 장애 응답: Privy API 가 5xx·타임아웃(10초)이거나 RPC 가 응답하지 않으면 `503 temporarily_unavailable` + `Retry-After: 10`. 실행 여부를 모르는 상태(Privy 호출 타임아웃)에서는 실패로 답하지 않는다. Operations 확장의 "while the Company doesn't know whether it took effect … MUST NOT respond as if it failed" 원칙을 우리 API 에도 적용한다 (Ops §7).
+- RPC: 기본 `https://sepolia.base.org`, 환경변수로 Alchemy 등 무료 키를 넣을 수 있다. 실패 시 보조 RPC 로 한 번 재시도한다.
+- 긴급 중지: `settings.execution_kill_switch = true` 면 모든 온체인 실행이 `quest_not_active` 로 거부된다.
+
+### 12.3 운영 (FR-OPS-01~04, NFR-OPS-02, SC-04)
+
+| 작업 | 수단 |
+|---|---|
+| 퀘스트 등록·수정·중지 (FR-OPS-01, UC-06) | `config/quests.ts` 수정 → `pnpm quests:sync` (로컬에서 운영 DB 로). diff 를 보여 주고 확인 후 반영 |
+| 요청량·실패율 (FR-OPS-02) | 요청마다 `after()` 로 `api_usage_hourly` 를 upsert. `pnpm ops:report --since 24h` 가 client_id 별·subject 별 요청 수와 4xx/5xx 비율을 표로 출력 |
+| 포인트 조정 (FR-OPS-03) | `pnpm points:adjust --subject <id> --delta -10 --reason "duplicate reward"` → 원장 `adjustment` 행 + 감사 로그 |
+| 가스 (FR-OPS-04) | `pnpm ops:report` 에 퀘스트별·전체 누적 가스와 예산 대비 비율. 초과 시 자동 중지 (§6.6) |
+| 추천 지표 (SC-04) | `pnpm ops:report` 에 추천 귀속·보상 건수 |
+| 정책 점검 | `pnpm privy:check` 가 원격 정책·signer 구성을 파일과 비교 |
+
+로그 (NFR-OPS-02): 영어, `[subsystem]` 태그, 구조화 필드. 예:
+
+```
+[poppy] session rejected {"reason":"jti reused","client":"https://agent.example/agent.json"}
+[oauth] token issued {"grant":"…","scopes":"quests:read quests:execute"}
+[quests] participation confirmed {"participation":"…","quest":"mint-badge","gasCostWei":"…"}
+[gas] budget exceeded, quest paused {"quest":"mock-swap"}
+[privy] request failed, will retry {"status":503}
+```
+
+### 12.4 환경변수
+
+| 이름 | 비밀 | 설명 |
+|---|---|---|
+| `PUBLIC_ORIGIN` | 아니오 | 공개 origin = issuer = 회사 식별자 |
+| `DATABASE_URL` | 예 | Neon pooled 연결 |
+| `DATABASE_URL_UNPOOLED` | 예 | 마이그레이션용 직접 연결 (로컬에서만) |
+| `NEXT_PUBLIC_PRIVY_APP_ID` | 아니오 | 클라이언트 SDK |
+| `PRIVY_APP_ID` | 아니오 | 서버 SDK, 신원 토큰 aud 확인 |
+| `PRIVY_APP_SECRET` | 예 | 서버 SDK |
+| `PRIVY_SIGNER_ID` | 아니오 | 서버 signer key quorum ID |
+| `PRIVY_AUTHORIZATION_PRIVATE_KEY` | 예 | signer 의 P-256 개인키 |
+| `PRIVY_POLICY_ID` | 아니오 | signer 정책 ID |
+| `PRIVY_WEBHOOK_SECRET` | 예 | svix 서명 검증 |
+| `CHAIN_ID` | 아니오 | `84532` 고정 (다른 값이면 기동 실패) |
+| `RPC_URL`, `RPC_URL_FALLBACK` | 키가 있으면 예 | Base Sepolia RPC |
+| `BADGE_CONTRACT_ADDRESS`, `MOCK_DEX_CONTRACT_ADDRESS` | 아니오 | 허용 컨트랙트 |
+| `ENTRYPOINT_ADDRESS` | 아니오 | UserOperationEvent 확인 (U-04) |
+| `GAS_ESTIMATE_WEI` | 아니오 | 사전 차단용 1회 추정치 |
+| `CRON_SECRET` | 예 | cron 엔드포인트 인증 |
+| `IDENTITY_HMAC_KEYS` | 예 | 재가입 확인용 HMAC 키 목록 `버전:base64키,…` (§4.5) |
+| `LOG_LEVEL` | 아니오 | |
+| 테스트 전용: `AUTH_PROVIDER`, `WALLET_PROVIDER`, `POPPY_TEST_CLIENT_OVERRIDES`, `ANVIL_RPC_URL` | — | 운영 환경에서 있으면 기동 실패 |
+| 로컬 전용 (Vercel 에 넣지 않음): `DEPLOYER_PRIVATE_KEY`, `POLICY_ADMIN_PRIVATE_KEY`, `FAKE_AGENT_PRIVATE_JWK` | 예 | 컨트랙트 배포, 정책 수정, 가짜 에이전트 |
+
+`src/server/config/env.ts` 가 기동 시 zod 로 전부 검증한다. `.env.example` 에는 이름과 설명만 둔다.
+
+### 12.5 비밀값 교체 절차 (NFR-SEC-03)
+
+| 비밀값 | 평시 교체 | 노출 의심 시 |
+|---|---|---|
+| signer authorization key | 새 P-256 키 생성 → 기존 키로 서명해 key quorum `public_keys` 를 [기존, 새] 로 변경 → Vercel env 교체·재배포 → 새 키로 서명해 [새] 로 변경 (`scripts/rotate-signer-key.ts`). quorum ID 가 같으므로 지갑의 signer 를 다시 추가할 필요가 없다 (Privy "Update key quorum" API, 실동작 U-17) | 즉시 [새] 로 한 번에 변경, 긴급 중지 스위치 ON, 감사 로그·Privy 거래 목록 점검. 정책이 범위를 제한하므로 피해는 허용 컨트랙트 호출(value 0)로 한정된다 |
+| `PRIVY_APP_SECRET` | Privy 대시보드에서 재발급 → env 교체 → 재배포. 동시 유효 여부 미확인 (U-17) | 같음 + 긴급 중지 |
+| 정책 owner key | 오프라인 보관. 교체 시 새 quorum 생성 → 정책 owner 변경 | 정책 수정 이력 확인 후 owner 변경 |
+| `PRIVY_WEBHOOK_SECRET` | 대시보드에서 교체 | 같음. 웹훅은 신호일 뿐이라 위조돼도 판정은 재조회로 한다 |
+| `DATABASE_URL` | Neon 에서 역할 비밀번호 변경 → env 교체 | 같음 + 접속 로그 확인 |
+| `CRON_SECRET` | 무작위 값으로 교체 | 같음 |
+| `IDENTITY_HMAC_KEYS` | 새 버전을 목록에 추가. 이전 키는 지우지 않는다 (원문이 없어 다시 해시할 수 없음) | 새 버전 추가. 노출된 키와 DB 가 함께 있으면 특정 Google 계정의 탈퇴 여부를 대조할 수 있다는 점을 감수한다 |
+| 배포자 키 | 로컬만. 컨트랙트에 소유자가 없어 노출돼도 영향은 테스트넷 ETH 뿐 | 새 키로 교체 |
+
+### 12.6 비용 (NFR-OPS-01)
+
+| 항목 | 플랜 | 비고 |
+|---|---|---|
+| Vercel | Hobby (무료, 비상업 개인 용도) | C-05 학습·데모 목적과 맞다 |
+| Neon | Free | 한도 미확인 (U-12) |
+| Privy | 무료 단계 | 무료 단계의 MAU·기능 범위 미확인 (U-05). 테스트넷 가스 대납 크레딧 과금은 "0" (Privy 문서) |
+| RPC | 공개 RPC 또는 Alchemy 무료 | |
+| 도메인 | 선택 | `*.vercel.app` 로도 HTTPS 충족 |
+| 테스트넷 ETH | faucet | 컨트랙트 배포에만 필요 |
+
+---
+
+## 13. 테스트 전략
+
+### 13.1 테스트 레벨
+
+| 레벨 | 도구 | 대상 | 외부 의존 | 실행 |
+|---|---|---|---|---|
+| 단위 | vitest | 세션 검증, assertion 검증, PKCE, scope, 템플릿, 상태 전이, 한도 계산, i18n 키 | 없음 | `pnpm test` (셀프체크) |
+| 통합 | vitest + PGlite | 서비스 함수 + DB 트리거·제약, OAuth 전 과정, 참여·원장·추천, 탈퇴 | Fake IdentityProvider, Fake WalletService, (선택) Anvil | `pnpm test` |
+| E2E | Playwright + `next dev` + 가짜 에이전트 CLI | UC-01~07 브라우저 흐름, FR-INT-08 | Fake Identity/Wallet + Anvil | `pnpm test:e2e` |
+| 실연동 | vitest (`test/live`) | Privy 정책 거부, 스폰서 실행, 웹훅, signer 구성, Base Sepolia 확인 | Privy, Base Sepolia | `pnpm test:live` (수동, 비용·한도 고려) |
+
+### 13.2 가짜 에이전트 (SC-02)
+
+`test/fake-agent/` 는 규격의 에이전트 측 동작을 구현한 라이브러리와 CLI 다.
+
+- **키**: ES256 루트 키 1개(jwks 게시), PS384 루트 키 1개(대체 알고리즘 검증용), User ID 마다 delegated key. `pnpm fake-agent:keys` 가 키를 만들고 공개 jwks 와 개인 JWK 를 출력한다. 개인 JWK 는 `FAKE_AGENT_PRIVATE_JWK` (로컬 `.env.fake-agent`, GitHub Actions secret) 에만 둔다.
+- **동작**: discovery 확인(도메인, issuer, `protected_resources`) → PKCE 생성 → authorize URL 생성 → 루프백 리다이렉트 수신(`http://127.0.0.1:{port}/callback`, 규격 §4.1 이 허용하는 루프백 redirect URI) → `iss` 검사 → 토큰 교환(client assertion, aud = issuer) → 요청마다 Session JWT 생성(`htm`, `htu`, `ath`, 새 `jti`) → API 호출 → 폐기.
+- **client metadata 호스팅** 세 레벨:
+
+| 레벨 | client_id | 호스팅 | 사람 개입 |
+|---|---|---|---|
+| 1 통합 | `https://fake-agent.test/agent.json` | 실제 호스팅 없음. 검증기에 `fetchJson` 을 주입해 메모리에서 응답 (시제품 테스트 방식) | 없음 |
+| 2 로컬 E2E | 같음 | `POPPY_TEST_CLIENT_OVERRIDES` 가 위 URL 을 `test/fake-agent/fixtures/*.json` 으로 매핑 (테스트 모드에서만) | 없음 (FakeIdentityProvider 의 "테스트 사용자로 로그인" 버튼을 Playwright 가 누름) |
+| 3 공개 실연동 | `https://<운영자 계정>.github.io/aq-fake-agent/agent.json` | GitHub Pages 에 `agent.json`, `jwks.json` 정적 게시 (jwks_uri 같은 도메인) | Google 로그인·동의 1회 (실제 Privy) |
+
+- 레벨 3 은 SC-01 직전에 공개 배포본을 상대로 실제 조회 경로(SSRF 검사, 캐시, Privy, Base Sepolia)를 모두 거친다.
+
+### 13.3 그 밖의 자동 검사
+
+- 규격 준수 체크리스트 테스트: 규격 §3.2, §4.1, §4.2, §4.7, §5.2, §5.3 의 MUST 문장을 테스트 이름으로 옮긴다 (예: `rejects client assertion whose aud is the token endpoint URL`).
+- 금지어 테스트 (NFR-MKT-01): `src/i18n/*.json`, 추천 프롬프트 템플릿, OpenAPI 설명, `poppy.json` 설명에 금지어가 없다.
+- i18n 테스트: ko, en 사전의 키 집합이 같다.
+- 마이그레이션 테스트: 빈 PGlite 에 마이그레이션 전체 적용 후 스키마 스냅샷 비교.
+
+### 13.4 성공 기준별 검증
+
+| SC | 검증 방법 | 완료 판정 |
+|---|---|---|
+| SC-01 | 공개 배포 후 실제 피클 또는 Muse 에게 "agent-quest 가입해서 퀘스트 해줘" 한 줄 지시. 운영자가 관찰 기록(에이전트 경로: Poppy API 인지 브라우저 조작인지, 사람 개입 횟수, 걸린 시간)을 남긴다 | 가입 → 퀘스트 1개 `confirmed` → 포인트 확인, 사람 개입은 로그인·동의 1회. A-01 의 결과도 함께 기록 |
+| SC-02 | `test/e2e/agent-flow.spec.ts`: 레벨 2 가짜 에이전트로 발견 → sign-in → 목록 → `mint-badge` 참여 → `confirmed` → `/me` 포인트 확인 → 폐기 후 `invalid_token`. 레벨 3 은 같은 스크립트를 공개 배포본에 수동 실행 | 레벨 2 가 CI 에서 통과, 레벨 3 이 1회 통과 |
+| SC-03 | §11.1 표의 T-01~T-06 테스트가 모두 존재하고 통과. 표의 각 행에서 테스트 파일 경로를 링크 | 표의 모든 행에 통과하는 테스트가 있다 |
+| SC-04 | 운영 리포트의 추천 귀속 수. 테스트로는 추천 흐름 E2E (코드 전달 3경로) | 실제 사용자 중 추천 귀속 1명 이상 |
+
+추가 E2E: `test/e2e/browser-agent.spec.ts` 가 역할 기반 셀렉터만으로 웹 가입·참여·확인을 끝낸다 (FR-INT-08).
+
+---
+
+## 14. 시제품(`src/`) 재평가
+
+이번 작업에서는 코드를 고치지 않는다. 아래 분류는 구현 단계의 작업 목록이다.
+
+### 14.1 그대로 쓸 것
+
+| 파일 | 이유 |
+|---|---|
+| `src/lib/poppy/session.ts` 의 검증 순서와 검사 항목 | 규격 §5.2, §5.3 순서와 일치. delegation alg(ES256, PS384), Session alg(ES256), thumbprint, `exp - iat ≤ 24h`, htu 비교(공개 origin + pathname, 쿼리 제외), iat 창 60초 + 30초 |
+| `src/lib/poppy/session.test.ts` 의 테스트 19개 | 가짜 에이전트 키 생성·서명 코드를 `test/fake-agent/` 로 옮겨 재사용 |
+| `src/lib/config.ts` 의 `PUBLIC_ORIGIN`, `COMPANY_ID` 계산 | K-02 로 issuer 와 같은 값이 된다 |
+| `src/app/.well-known/poppy.json/route.ts` 경로와 캐시 헤더 | |
+| `next.config.ts` (`cacheComponents: true`), tsconfig, eslint, vitest 설정, `.gitignore` 의 `.env*` 규칙 | |
+
+### 14.2 고칠 것
+
+| 파일 | 수정 내용 | 근거 |
+|---|---|---|
+| `src/lib/poppy/errors.ts` | 오류 코드에 `session_ended`, `invalid_token`, `insufficient_scope`, `rate_limited`, `temporarily_unavailable` 추가. 코드별 HTTP 상태 매핑 (현재는 항상 400). `WWW-Authenticate` 생성 | 규격 §7 표, §5.6 |
+| `src/lib/poppy/request.ts` | `Poppy-Version` 을 `^\d+\.\d+$` 로 검사 (현재 `"1.foo"` 통과). `Authorization: DPoP` 거부. 토큰 조회와 "같은 client_id 에 발급" 확인. 세션 조회·생성(§3.2 단계 9). 헤더가 필요한 엔드포인트에서 누락 시 거부 | 규격 §3.4, §4.5, §5.3 |
+| `src/lib/poppy/session.ts` | `ReplayCache`(메모리) → `ReplayStore` 인터페이스 + Postgres 구현. RSA 키 2048~4096 검사. delegation 검증 캐시(전체 해시 키). 선택: delegated key 단일 User ID 검사 | 가이드: Verifying the Session header, Signing and verifying JWTs; 규격 §5.2 |
+| `src/lib/poppy/clientMetadata.ts` | SSRF 검사를 DNS 해석 후 실제 연결 주소 기준으로. 모르는 kid 재조회를 jwks_uri 당 30초 1회로 제한(현재 무제한). 캐시 TTL 을 HTTP 헤더 기반 1분~1시간으로. 최대 크기 100 KB. 레벨 2 테스트용 override 주입 | 규격 §3, 가이드: Rotating keys, Fetching metadata safely |
+| `src/lib/poppy/discovery.ts` | P3 에서 `auth`(scopes, scope_hints), `tasks` 추가. 요청 호스트가 `PUBLIC_ORIGIN` 과 다르면 404 | 규격 §3.1, §2.5 |
+| `src/app/api/v1/quests/route.ts` | DB 조회, `my_status`, 앱 오류 형식 | FR-QST-01, 02 |
+| `src/app/api/v1/openapi.json/route.ts` | 보안 스킴(oauth2 scopes), 모든 엔드포인트, zod 생성 스키마, 오류 응답, Idempotency-Key 설명 | FR-INT-03, 규격 §4.7 |
+| `src/app/layout.tsx`, `src/app/page.tsx` | `app/[lang]/` 아래로 이동, 사전 사용, `<html lang>` | FR-WEB-01 |
+| 디렉토리 | `src/lib/poppy/*` → `src/server/poppy/*` (`server-only`) | §2.4 |
+
+### 14.3 버릴 것
+
+| 대상 | 이유 |
+|---|---|
+| `src/lib/quests.ts` 의 정적 퀘스트 배열 | 포인트 수치(100/50/200/50)는 근거 없는 이전 초안 값이다. `available` 플래그도 상태 모델로 대체 (§6.1). `config/quests.ts` + DB 로 바꾼다 |
+| `referral` 퀘스트 설명 "when a friend's agent signs up" | FR-REF-03(가입 외 첫 퀘스트 완료)과 충돌 |
+| 홈 화면의 영어 전용 목록 마크업 | i18n 화면으로 새로 만든다 |
+| `README.md` 의 "엔드포인트 (P1)" 절 | 단계 체계가 바뀌었다. 구현 단계에서 갱신 |
+
+---
+
+## 15. 구현 단계
+
+각 단계는 사용자 지시로 시작하고, 단계 끝에 셀프체크(`pnpm typecheck && pnpm lint && pnpm test`)와 이 문서의 해당 절 갱신을 한다.
+
+| 단계 | 범위 | 완료 조건 | 의존성 | 연결 SC |
+|---|---|---|---|---|
+| **P1 기반과 외부 검증** | (1) DB: Drizzle 스키마 일부(subjects, accounts, quests, participations, points_ledger + 트리거), PGlite 테스트 기반, env 검증, 로거. (2) 컨트랙트: Badge, MockPartnerDex, forge 테스트, Base Sepolia 배포. (3) **Privy 기술 검증 스크립트** (`test/live/spike`): 정책·owner·key quorum 생성, 테스트 지갑에 signer 추가, 스폰서 실행, 정책 거부 5종, 7702 권한 필요 여부, value·주소 형식, tx 해시·UserOperationEvent 확보, 웹훅 수신, key quorum 키 교체 | U-01~U-04, U-06~U-08, U-17 이 확인 또는 대안 확정. 원장 트리거 테스트 통과. 컨트랙트 주소 확정. 이 문서 §5, §6.5, §16.3 갱신 | 없음. Privy 앱 생성(운영자) | SC-03 일부 (T-02-a 원형) |
+| **P2 Poppy signed-out** | §14.2 의 세션 검증 수정 전부, 리플레이·세션·한도 DB 저장소, 오류 모델, 퀘스트 목록 DB 화, OpenAPI 1차, 가짜 에이전트 라이브러리(signed-out), 언어 프록시와 `[lang]` 골격 | 가짜 에이전트가 발견 → 목록까지 자동 테스트 통과. T-04, T-05-a 통과 | P1 DB | SC-02 일부, SC-03 일부 |
+| **P3 계정과 인가 서버** | Privy 로그인·웹 세션, 계정 생성·가입 퀘스트, 위임 동의·signer 확인, OAuth 메타데이터·authorize·consent·token·revoke, scope 강제, 연결 목록·해제, `auth` 블록 게시 | 가짜 에이전트 레벨 1·2 sign-in, 토큰 사용, 폐기 후 거부. T-05-b~d, T-02-d, T-06(계정·grant) 통과 | P1 Privy 검증, P2 | SC-02 일부, SC-03 |
+| **P4 퀘스트 실행** | 템플릿, 실행기, 상태 기계, 4중 확인 경로(대기, 웹훅, 지연, cron), 보상 한도, 가스 예산·자동 중지, 원장 기록, 웹 참여 버튼 | SC-02 레벨 2 전체 흐름 통과(Anvil + Fake Wallet). 실연동 1회 성공. T-01 전부, T-02-a~c 통과 | P1 컨트랙트, P3 | **SC-02**, SC-03 |
+| **P5 웹 완성·추천·탈퇴** | 화면 전체(ko/en), 추천 코드·프롬프트·3경로 귀속·보상, 리더보드, 설정(내보내기, 탈퇴), 브라우저 에이전트 E2E, 운영 스크립트(ops:report, points:adjust, quests:sync) | 모든 Must FR 구현. §11.1 의 T-01~T-06 전부 통과 | P4 | **SC-03** |
+| **P6 공개 배포와 실사용** | Vercel 배포, env 등록, cron, Privy 웹훅 URL, 가짜 에이전트 레벨 3 게시·실행, 피클·Muse 실사용 테스트, 추천 확산 | SC-01 기록 완료, SC-04 1명 이상. 선택: `/poppy/tasks`·feedback(FR-INT-07), skill_index, MCP(FR-INT-09), 브라우저 결합(규격 §6) | P5 | **SC-01, SC-04** |
+
+FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다. 우선순위가 Could 라서 표에서는 P6 에 두었다.
+
+---
+
+## 16. 원문 대조, 미확인 사항, 질문
+
+### 16.1 원문 대조 결과 (2026-12-20 확인)
+
+| 확인 대상 | 원문 내용 | 설계 반영 |
+|---|---|---|
+| A-04 Operations 건별 승인 | 확장은 선택. 회사가 어떤 작업에 승인을 받을지 정한다. 에이전트 승인(사용자 사전 지시)도 정의 (Ops §1, §2, §5, §8.1, 규격 §3.3) | 건별 승인 불필요. D-07 유지, 확장 미게시 (§3.8). **A-04 닫음** |
+| A-05 계정 생성 절차 | 규격에 별도 절차 없음. Direct Sign-In 에서 사용자는 "however the Company allows" 로 로그인 (규격 §4.2) | 첫 sign-in 시 생성 (§4.1). **A-05 닫음** |
+| discovery 필드 | `protocol_version`, `organization{name, domain, logo_uri}` 필수. `agent`/`apis`/`web` 중 하나 이상. `auth{issuer, disabled, scopes, scope_hints}`, `tasks{endpoint}`, `extensions`, `supported_versions` 선택. `domain` 은 서빙 호스트(포트 포함) (규격 §3.1) | §3.1 |
+| issuer 와 식별자 | issuer 가 있으면 식별자 = issuer, 없으면 `https://{domain}`. 식별자가 바뀌면 User ID·세션이 바뀐다 (규격 §3.2, 가이드) | issuer = `PUBLIC_ORIGIN` 으로 식별자 불변 (K-02) |
+| AS 메타데이터 필수 항목 | `issuer`, `protected_resources`, `token_endpoint`, `revocation_endpoint`, `grant_types_supported`(refresh_token 포함), `authorization_endpoint` (규격 §3.2) | §3.1 |
+| 오류 코드 | `invalid_session` 400, `session_ended` 400, `version_unsupported` 400, `extension_required` 403, 토큰 오류는 `WWW-Authenticate` (401 무코드, `invalid_token` 401, `insufficient_scope` 403) (규격 §7) | §3.6 |
+| 429 와 Retry-After | 한도 초과는 모든 엔드포인트에서 429 + `Retry-After` (RFC 9110 §10.2.3). 에이전트는 최소 그만큼 기다린다 (규격 §5.6) | 정수 초 단위 (§11.2) |
+| `tasks` 형식 | `GET {tasks.endpoint}` + Session 헤더, 토큰 없이. `excluded_tasks[{task, alternative?}]`, `skill_index`, `feedback{endpoint}`. 모두에게 같은 응답이면 검증 없이 캐시 가능 (규격 §9) | §3.7 |
+| `skill_index` 형식 | Agent Skills discovery 0.2.0 인덱스, 항목은 `name`, `description`, `type`(`skill-md`/`archive`), `url`(tasks.endpoint 기준 상대 가능), `digest`(`sha256:` + 64 hex) (규격 §9.4) | §3.7. 제안서 원문은 미확인 (U-11) |
+| feedback | `POST {feedback.endpoint}` + Session 헤더, `{task ≤200, description ≤2000}`, 202 무본문 또는 200 + alternative, `invalid_request` 400, 보고 내용은 데이터로만 취급 (규격 §9.3) | §3.7 |
+| client assertion | aud = issuer 문자열 하나, 토큰 엔드포인트 URL 거부, exp ≤ iat + 5분, ES256·PS384 모두 수용 (규격 §4.1) | §3.3.1 |
+| Direct Sign-In 추가 규칙 | redirect_uri 정확 일치, 응답에 `iss`(오류 포함), `prompt=consent` 시 동의 화면, scope 필수, 요청 외 scope 부여 금지, 최소 1개 부여 (규격 §4.2, §4.7) | §3.3.2, §3.3.3 |
+| Session 검증 | client metadata 리다이렉트 불허 조회, delegation → 서명 → 클레임 → ath·토큰 client 일치 → 세션 조회 (규격 §5.3) | §3.2 |
+| jti 재사용 | 거부는 MAY. 쓰면 서버 간 공유 (규격 §5.3, 가이드) | DB 공유 저장소 (§11.3) |
+| 사설 주소 연결 금지 | 상대가 준 URL 로 루프백·사설·링크로컬에 연결 금지 (규격 §3) | DNS 해석 후 검사 (§11.5) |
+| Mediated Sign-In | 과도기 확장, 2027-03-17 폐지 예정 (확장 §1) | 미채택 |
+
+### 16.2 이전 초안·시제품과 달라진 점
+
+| 이전 | 문제 | 변경 |
+|---|---|---|
+| 초안 §1 "파트너가 예치한 토큰(이후)" | D-01, D-03~05 와 충돌 | 삭제. 포인트는 리더보드 전용 |
+| 초안 §2 "파트너 예산 수수료" | D-05 와 충돌 | 삭제 |
+| 초안 §3 referral 완료 = 피추천인 가입 | FR-REF-03(가입 외 첫 퀘스트 완료)과 충돌 | §7.2 |
+| 초안 §3 포인트 수치 100/50/200/50 | 근거 없음 | 설정값, 수치 미정 (Q-08) |
+| 초안 §5 Privy 확정 | C-01 은 둘 중 선택 | 비교 후 Privy 선택, 근거 기록 (§5.1) |
+| 초안 §7 단계 P1~P4 | 확정 요구사항 반영 전 | P1~P6 재구성 (§15) |
+| 초안 §4.2 jti "메모리 캐시" | 서버리스 인스턴스 간 공유 안 됨 | Postgres (§11.3) |
+| 초안 §4.4 `quests:join` | 되돌릴 수 없음이 이름에 드러나지 않음 | `quests:execute`, `profile:write` 추가 (§3.4) |
+| 초안 §4.3 인가 서버 | `iss` 응답 파라미터, `prompt=consent`, `protected_resources`, CIMD redirect_uri 검증, refresh 회전 언급 없음 | §3.1, §3.3 |
+| 초안 §5 `addSigners` 에 정책 포함 | 클라이언트가 정책을 빼먹으면 무제한 signer 가 됨 | 서버 확인 필수 (§5.4), 정책 owner 분리 (§5.2) |
+| 초안 §6 Operations·tasks 미확인 | — | 원문 확인 완료 (§16.1) |
+| 시제품 오류 응답 항상 400 | 규격 §7 표와 다름 | §3.6 |
+| 시제품 SSRF 검사 (호스트 이름만) | 규격 §3 의 주소 검사 미충족 | §11.5 |
+| 시제품 jwks 재조회 무제한 | 가이드 권고(30초 1회)와 다름, 증폭 공격 가능 | §3.2 |
+| 시제품 `DPoP` 스킴 허용 | DPoP 증명 검증 없이 받음 | 거부 (§3.2 단계 7) |
+| 시제품 토큰 client_id 일치 검사 없음 | 규격 §5.3 요건 | §3.2 단계 7 |
+| 시제품 세션 조회 없음 | 규격 §5.3 마지막 단계 | §3.2 단계 9 |
+| 시제품 `Poppy-Version` 형식 검사 느슨함 | `"1.foo"` 통과 | §3.2 단계 1 |
+| 시제품 delegation 에 `sub`·`agent_id`·`aud` 있으면 거부 | 규격은 에이전트에게 금지할 뿐 회사의 거부 의무는 없다. 규격보다 엄격 | 유지하되 규격보다 엄격한 검사임을 주석으로 남긴다. 실제 에이전트가 이 이유로 실패하면 재검토 |
+
+### 16.3 미확인 사항과 틀렸을 때의 대안
+
+| ID | 미확인 내용 | 확인 방법 | 틀렸을 때의 대안 |
+|---|---|---|---|
+| U-01 | 네이티브 가스 대납(EIP-7702)이 signer 에게 `eth_sign7702Authorization` 정책 허용을 요구하는지 | P1 Privy 검증 | 요구하면 `ethereum_7702_authorization.contract` 를 Privy 구현 컨트랙트로 고정한 ALLOW 규칙 추가. 대납과 정책이 함께 안 되면 Privy 스마트 지갑(4337) 방식 또는 자체 relayer(우리 핫월렛이 가스 지불, 사용자 서명은 정책 아래)로 전환 |
+| U-02 | 정책의 `value` 비교 형식(hex/10진)과 값 누락 시 동작, 주소 대소문자 처리 | P1 | `value` 를 항상 `0x0` 으로 보내고, 주소는 `in` 연산자에 체크섬·소문자 둘 다 넣는다 |
+| U-03 | 7702 스폰서 실행에서 대상 컨트랙트의 `msg.sender` 가 사용자 EOA 인지 | P1 | 아니면 이벤트 검증 대상 주소를 Privy 가 쓰는 실행 주소로 바꾸고, Badge 의 주소당 1개 제한 기준도 그에 맞춘다 |
+| U-04 | tx 해시를 얻는 시점, 번들 receipt 안의 `UserOperationEvent`, EntryPoint 버전·주소 | P1 | `UserOperationEvent` 를 쓸 수 없으면 가스 예산을 "스폰서 실행 횟수 × 고정 추정치" 로 측정하고 완료 판정은 대상 이벤트만으로 한다 |
+| U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인 | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
+| U-06 | Privy idempotency key 보관 기간 | P1 | reference_id 조회를 재시도 전 필수 단계로 두고 있어 영향 작다 |
+| U-07 | 무료 단계 웹훅 제공과 svix 헤더 형식 | P1 | 웹훅 없이 대기·지연 확인·cron 세 경로로 운영하고 GitHub Actions 10분 스케줄을 기본으로 켠다 |
+| U-08 | 지갑 조회 응답에서 signer 별 정책 ID 필드 이름 | P1 | 필드가 없으면 지갑 수준 정책도 같은 정책으로 설정해 이중으로 묶고, 실행 직전 허용 밖 더미 요청이 거부되는지로 정책 부착을 확인 |
+| U-09 | Privy 신원 토큰의 `linked_accounts` 에 Google 이메일·subject 가 들어 있는지 | P3 | 서버에서 Privy 사용자 API 로 조회 |
+| U-10 | Privy 사용자 삭제 후(지갑 soft delete) 우리 signer 가 그 지갑으로 서명할 수 있는지 | P1 | 탈퇴는 signer 제거 확인 후에만 진행하므로 영향은 제거에 실패한 예외 경우뿐. 그 경우 실행기는 `accounts` 행이 없어 호출 자체가 불가 |
+| U-11 | Agent Skills discovery 0.2.0 제안서 원문 | P6 착수 시 | skill_index 생략 (규격 §9.4 "a Company does not need to publish skills") |
+| U-12 | Neon 무료 플랜 한도(저장 용량, 컴퓨트 시간, 연결 수) | 가입 시 확인 | Supabase 무료 플랜으로 교체 (드라이버만 바뀜) |
+| U-13 | 피클·Muse 가 Poppy API 와 브라우저 조작 중 어느 경로로 오는지 (A-01) | P6 실사용 | 브라우저 경로면 §8.5 로 대응. Poppy 경로 지원이 늦으면 SC-01 은 브라우저 경로로 먼저 검증하고 SC-02 로 Poppy 경로를 보증 |
+| U-14 | Web3Auth/Smart Accounts Kit 의 delegation 세부(Base Sepolia 지원, caveat 종류, 해제 비용) | Privy 가 막힐 때만 | §5.1 대안 경로의 상세 설계를 새로 쓴다 |
+| U-15 | RFC 10027 (BCP 247) §2 세부 권고 | P3 착수 시 원문 확인 | 현재는 가이드 수준(짧은 수명, 동의 화면 경고, 한도)으로 반영 |
+| U-16 | `RateLimit`·`RateLimit-Policy` 헤더 초안 버전 | P2 | 헤더 생략 (규격 요구는 429 + Retry-After 뿐) |
+| U-17 | key quorum 키 교체와 앱 시크릿 재발급 시 무중단 여부 | P1 | 짧은 점검 시간(긴급 중지 스위치 ON)을 두고 교체 |
+
+### 16.4 요구사항에 대한 질문과 결정 (2026-12-20 결정)
+
+Q-02 만 기본안과 다르게 정했고, 나머지는 기본안대로다. 요구사항 문구를 바꾸는 결정(Q-02, Q-03)은 requirements §11 의 D-15, D-16 으로 옮겼다.
+
+| ID | 질문 | 관련 | 결정 | 반영 |
+|---|---|---|---|---|
+| Q-01 | 탈퇴 시 Privy 사용자도 삭제할까? 삭제하면 지갑이 보관 처리되어 사실상 다시 접근할 수 없다 | FR-ACC-05, NFR-PRV-01 | 내보내기를 먼저 안내하고 Privy 사용자를 삭제한다 (개인정보 최소화 우선) | §4.4 |
+| Q-02 | 탈퇴 후 같은 Google 계정으로 재가입하면 가입 보상을 다시 줄까? | FR-ACC-02, FR-ACC-05, NFR-SEC-04 | **주지 않는다** (기본안 변경). Google subject 의 HMAC 을 원장과 연결 없이 남긴다. 재가입 계정은 추천 피추천인도 될 수 없다 | §4.5, requirements D-15 |
+| Q-03 | "가입 시점에 한 번만 귀속" 을 "가입 후 24시간 안, 가입 외 퀘스트를 시작하기 전, 1회" 로 해석해도 될까? | FR-REF-02 | 그렇게 해석하고 API `PUT /me/referrer` 를 둔다 | §7.2, requirements D-16 |
+| Q-04 | 리더보드 이름을 무작위 핸들로 고정할까, 사용자가 바꾸게 할까? | FR-RWD-03, NFR-PRV-01 | 무작위 고정 (닉네임 검수 부담 없음) | §7.3 |
+| Q-05 | 모든 에이전트(client_id)를 받을까, 허용 목록만 받을까? | G-02, NFR-SEC-04 | 모두 받고 한도·차단 목록으로 관리 | §11.5 |
+| Q-06 | 웹에서 직접 가입한 사용자도 가입 때 서명 위임에 1회 동의받는 것으로 할까? | FR-WAL-02, UC-03 | 예. 웹 참여도 같은 서버 템플릿 실행을 쓴다 | §4.1, §5.4 |
+| Q-07 | FR-OPS-02 는 관리 화면 없이 스크립트 리포트로 충분한가? | FR-OPS-02 | 스크립트 리포트 | §12.3 |
+| Q-08 | 퀘스트별 포인트, 총 보상 한도, 추천인당 상한, 가스 예산의 초기 수치 | FR-QST-06, FR-REF-03, FR-OPS-04 | 설계서는 수치를 정하지 않는다. P4 전에 정해 `config/quests.ts` 에 넣는다 | §6.1 |
+| Q-09 | 실사용 에이전트가 Device Sign-In 만 지원하면 추가할까? | FR-INT-04, A-01 | MVP 는 Direct 만. P6 실사용 결과로 판단 | §2.3 K-03 |
+| Q-10 | 에이전트별 철회(UC-05)는 우리 서버가 토큰 단계에서 막고, 지갑 정책은 계정 단위 범위만 강제한다. NFR-SEC-02 의 범위를 이렇게 이해해도 될까? | UC-05, NFR-SEC-02 | 그렇게 이해한다. 에이전트마다 별도 signer·정책을 두는 방식은 복잡도에 비해 이득이 작다 | §4.3 |
+| Q-11 | 탈퇴한 사용자의 포인트를 리더보드에서 뺄까, "탈퇴한 사용자" 로 남길까? | FR-RWD-01, FR-RWD-03 | 리더보드에서 뺀다. 원장 행은 그대로 둔다 | §4.4 |
+| Q-12 | 웹 화면에서 사용자가 탈퇴 없이 서버 서명 위임만 끄는 기능이 필요한가? | FR-WAL-02, FR-WAL-05 | MVP 범위 밖 (Could) | — |
