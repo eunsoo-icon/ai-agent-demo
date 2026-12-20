@@ -487,7 +487,7 @@ Direct Sign-In 만 제공한다 (규격 §4.2). 이전 초안 §4.3 을 재료�
 - `error_description` 에는 계정 정보나 다른 사용자 데이터를 넣지 않는다 (가이드: Error messages).
 - "존재하지 않음" 과 "다른 사람 소유" 는 같은 404 로 답한다 (가이드: Error messages).
 - `extension_required` 는 확장을 쓰지 않으므로 발생하지 않는다.
-- 한도 응답에는 가이드 권고대로 `RateLimit`, `RateLimit-Policy` 헤더(IETF 초안)도 붙인다. 초안 형식은 구현 시점의 초안 버전을 확인한다.
+- 한도 응답에는 가이드 권고대로 `RateLimit`, `RateLimit-Policy` 헤더도 붙인다. 형식은 draft-ietf-httpapi-ratelimit-headers-12 (2026-11-20) 를 따른다: `RateLimit-Policy: "agent";q=1200;w=60`, `RateLimit: "agent";a=0`. 초안 12 에는 예전 초안의 `r`·`t` 가 없어 남은 시간은 `Retry-After` 로만 알린다 (U-16, P2 확인).
 
 ### 3.7 tasks, feedback, skill_index (FR-INT-07)
 
@@ -1595,7 +1595,7 @@ CLAUDE.md 원칙대로, 새 검증 로직마다 로직을 뒤집었을 때 해�
 
 ### 11.5 그 밖의 보안 통제
 
-- **외부 URL 조회 (SSRF)**: client metadata, jwks 조회는 HTTPS 만, 리다이렉트 불허(client metadata) 또는 최대 3회, 응답 100 KB, 타임아웃 5초, 쿠키·자격 증명 미전송. DNS 를 직접 풀어 루프백·사설·링크로컬 주소면 거부하고, 확인한 주소로 연결한다 (규격 §3 "MUST NOT connect to a loopback, private, or link-local address", 가이드: "Check the address you actually connect to"). Node `undici` 의 `connect.lookup` 훅으로 구현한다. 시제품은 호스트 이름만 검사한다 (§14).
+- **외부 URL 조회 (SSRF)**: client metadata, jwks 조회는 HTTPS 만, 리다이렉트 불허(client metadata, jwks 모두. P2 에서 jwks 도 불허로 정했다: 따라가면 새 주소가 `jwks_uri` 같은 도메인 검사를 건너뛴다), 응답 100 KB, 타임아웃 5초, 쿠키·자격 증명 미전송. DNS 를 직접 풀어 루프백·사설·링크로컬 주소면 거부하고, 확인한 주소로 연결한다 (규격 §3 "MUST NOT connect to a loopback, private, or link-local address", 가이드: "Check the address you actually connect to"). Node `undici` 의 `connect.lookup` 훅으로 구현한다. 시제품은 호스트 이름만 검사한다 (§14).
 - **비밀값과 로그**: 가이드(Handling secrets)의 목록(토큰, Session JWT, assertion, 코드, 개인키)을 로그·오류 보고에 남기지 않는다. 로거가 헤더와 알려진 필드를 마스킹한다.
 - **보안 헤더**: 전 화면 `Content-Security-Policy`(Privy 문서의 CSP 가이드 반영), `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`. 동의·로그인·설정 화면은 `frame-ancestors 'none'`.
 - **입력 검증**: 모든 Route Handler 와 Server Action 의 입력은 zod 로 검증한다. JSON 의 중복 멤버는 거부한다 (가이드: Transport and JSON).
@@ -1829,6 +1829,23 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | 웹훅(U-07) | P6 로 이관 (2026-12-20 결정). 공개 URL 이 필요하다. P4 의 웹훅 핸들러는 svix 서명 규격에 맞춰 만들고 서명한 가짜 페이로드로 테스트한다. 실수신 확인 전까지는 대기·지연 확인·cron 세 경로로 운영한다 |
 | 앱 시크릿 교체 `pnpm spike:privy secret-check` (U-17 나머지) | 완료. 시크릿 여러 개 지원, 겹침 구간 두 시크릿 모두 유효, 삭제 즉시 401. 개발 앱 시크릿은 이 확인으로 새 값으로 바뀌었다 |
 
+**P2 진행 상황 (2026-12-20 완료)**
+
+| 항목 | 상태 |
+|---|---|
+| 세션 검증 (§3.2, §14.2) | 완료. `src/server/poppy/{session,agentKeys,request,stores}.ts`. Poppy-Version `^\d+\.\d+$` + major 1, Bearer 외 스킴(DPoP) `invalid_token`, URL 자격 증명 거부, 토큰 client 일치, 세션 조회·생성(같은 sid 에 다른 sub·agent_id 거부, 종료 세션 `session_ended`), 차단 에이전트 거부, PS384 RSA 2048~4096, delegation 캐시(전체 해시 키), 모르는 kid 재조회 jwks_uri 당 30초 1회, 캐시 TTL 1분~1시간. 선택 항목인 "delegated key 단일 User ID 검사" 는 하지 않았다 |
+| 외부 URL 조회 (§11.5) | 완료. `safeFetch.ts`: undici `connect.lookup` 으로 해석된 실제 주소를 검사, 리다이렉트 불허(client metadata·jwks 모두), 100 KB, 5초, 자격 증명 미전송. 레벨 2 override(`POPPY_TEST_CLIENT_OVERRIDES`) |
+| DB 저장소 | 완료. `poppy_clients`, `poppy_sessions`, `poppy_replay`, `rate_limit_counters` (마이그레이션 `0002_poppy_signed_out`). 리플레이·한도 행은 삽입 시 1% 확률로 정리 (cron 정리는 P4) |
+| 요청 한도 (§11.2) | 미검증(IP)·에이전트·에이전트 사용자·새 세션 4종 완료. 계정 단위 한도는 해당 기능 단계에서 붙인다. `x-forwarded-for` 가 없으면 `unknown` 한 키로 묶는다 (Vercel 은 항상 넣는다). 사용자 키는 Poppy User ID 원문 대신 해시를 쓴다 |
+| 오류 모델 (§3.6) | 완료. `src/server/http/errors.ts`: 코드별 상태, `WWW-Authenticate`, 정수 `Retry-After`, 예상 밖 오류는 불투명 500 |
+| 퀘스트 목록 DB 화 | 완료. `config/quests.ts` → `syncQuests()` (카운터 보존), `GET /api/v1/quests`, `/api/v1/quests/{id}`. `my_status` 는 계정이 생기는 P3 에서. 운영 스크립트 `quests:sync` 는 §15 P5 범위. 4개 퀘스트는 Q-08 수치가 정해질 때까지 `draft`(목록 비노출) |
+| OpenAPI 1차 | 완료. zod 레지스트리에서 생성, signed-out 두 경로, 공통 오류, Poppy 헤더 설명. 보안 스킴은 P3 |
+| 발견 문서 (§3.1) | 완료. 요청 호스트가 `PUBLIC_ORIGIN` 과 다르면 404. `auth`·`tasks` 는 P3·P6 |
+| 가짜 에이전트 (signed-out) | 완료. `test/fake-agent/agent.ts` (ES256·PS384 루트 키, delegation, Session JWT, 발견). `test/integration/agent-flow.test.ts` 가 발견 → OpenAPI → 목록·단건을 자동 검증 |
+| 언어 프록시와 `[lang]` 골격 (§8.3) | 완료. `src/proxy.ts` (쿠키 `aq_lang` → 없으면 `ko`, 307), `app/[lang]/` 레이아웃·홈, 언어 전환 Server Action, 사전 ko/en 키 동일성·금지어(NFR-MKT-01) 테스트 |
+| 완료 조건 | 가짜 에이전트 발견 → 목록 통과. T-04-a·b, T-05-a 통과. 새 검증 로직 18곳을 뒤집어 모두 테스트 실패 확인 |
+| 기타 | env 의 빈 값(`KEY=`)은 미설정으로 본다. `.env.example` 을 복사한 `.env.local` 에 나중 단계 변수가 비어 있어도 기동한다. `next build` 는 `NODE_ENV=production` 이라 `PUBLIC_ORIGIN` 이 https 여야 한다 (T-03-b). 요청마다 달라지는 라우트는 `connection()` 으로 빌드 시 프리렌더를 멈춘다 |
+
 로컬 실행 메모: 이 개발 머신은 WARP 가 TLS 를 재서명하므로 Node 에서 Privy·RPC 를 부를 때 `NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem"` 가 필요하다. 설정하지 않으면 SDK 는 "Connection error." 만 낸다.
 
 ---
@@ -1899,7 +1916,7 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | U-13 | 피클·Muse 가 Poppy API 와 브라우저 조작 중 어느 경로로 오는지 (A-01) | P6 실사용 | 브라우저 경로면 §8.5 로 대응. Poppy 경로 지원이 늦으면 SC-01 은 브라우저 경로로 먼저 검증하고 SC-02 로 Poppy 경로를 보증 |
 | U-14 | Web3Auth/Smart Accounts Kit 의 delegation 세부(Base Sepolia 지원, caveat 종류, 해제 비용) | Privy 가 막힐 때만 | §5.1 대안 경로의 상세 설계를 새로 쓴다 |
 | U-15 | RFC 10027 (BCP 247) §2 세부 권고 | P3 착수 시 원문 확인 | 현재는 가이드 수준(짧은 수명, 동의 화면 경고, 한도)으로 반영 |
-| U-16 | `RateLimit`·`RateLimit-Policy` 헤더 초안 버전 | P2 | 헤더 생략 (규격 요구는 429 + Retry-After 뿐) |
+| U-16 | `RateLimit`·`RateLimit-Policy` 헤더 초안 버전 | P2 | **확인 (2026-12-20)**: draft-ietf-httpapi-ratelimit-headers-12 형식으로 구현 (§3.6) |
 | U-17 | key quorum 키 교체와 앱 시크릿 재발급 시 무중단 여부 | P1 | **key quorum 확인 (2026-12-20)**: 같은 quorum ID 안에서 공개키만 바꿀 수 있고, [기존, 새] 겹침 구간에서 두 키 모두 대납 실행이 확정돼 무중단이다. 교체 후 기존 키는 401. 수정 권한은 quorum 구성원 키에만 있다(§12.5 탈취 위험, 감시로 대응 Q-13). 앱 시크릿도 확인: 대시보드가 여러 개를 지원하고 겹침 구간에 둘 다 유효, 삭제 즉시 401 이라 무중단 교체가 된다 |
 
 ### 16.4 요구사항에 대한 질문과 결정 (2026-12-20 결정)

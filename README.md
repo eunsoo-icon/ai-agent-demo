@@ -20,10 +20,14 @@ pnpm dev
 pnpm typecheck && pnpm lint && pnpm test
 ```
 
-## 엔드포인트 (P1)
+## 엔드포인트 (P2 시점)
 
 | 경로 | 설명 |
 |---|---|
-| `GET /.well-known/poppy.json` | Poppy 발견 문서 (signed-out 전용) |
+| `GET /.well-known/poppy.json` | Poppy 발견 문서 (signed-out). `PUBLIC_ORIGIN` 호스트에서만 응답 |
 | `GET /api/v1/openapi.json` | 에이전트용 OpenAPI |
 | `GET /api/v1/quests` | 퀘스트 목록. `Poppy-Session` 이 있으면 검증한다 |
+| `GET /api/v1/quests/{questId}` | 퀘스트 단건 |
+| `/{ko,en}/…` | 웹 화면. 언어가 없는 경로는 `aq_lang` 쿠키(없으면 `ko`)로 307 |
+
+로컬 `next build` 는 `NODE_ENV=production` 이라 `PUBLIC_ORIGIN` 이 https 여야 한다. 확인용으로는 `PUBLIC_ORIGIN=https://quest.example pnpm build`.

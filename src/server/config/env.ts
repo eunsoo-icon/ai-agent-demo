@@ -92,6 +92,19 @@ const schema = z.object({
   GAS_ESTIMATE_WEI: z.coerce.bigint().nonnegative().optional(),
 
   CRON_SECRET: z.string().min(32).optional(),
+  // Test mode only (refused in production above): JSON object mapping client metadata / jwks URLs
+  // to local fixture files (design §13.2 level 2).
+  POPPY_TEST_CLIENT_OVERRIDES: z
+    .string()
+    .refine((v) => {
+      try {
+        const o = JSON.parse(v) as unknown
+        return !!o && typeof o === 'object' && !Array.isArray(o) && Object.values(o).every((x) => typeof x === 'string')
+      } catch {
+        return false
+      }
+    }, 'must be a JSON object of URL -> file path')
+    .optional(),
   IDENTITY_HMAC_KEYS: hmacKeys.optional(),
 })
 
@@ -103,8 +116,11 @@ type RawEnv = Record<string, string | undefined>
  * Validates a raw environment. Throws one error listing every problem, so a bad deploy fails at
  * boot instead of on the first request that touches the variable.
  */
-export function parseEnv(raw: RawEnv): Env {
-  const present = (k: string) => raw[k] !== undefined && raw[k] !== ''
+export function parseEnv(input: RawEnv): Env {
+  // An empty value (`KEY=` copied from .env.example) means "not set", so later-phase variables
+  // left blank in .env.local fall back to their optional/default handling.
+  const raw: RawEnv = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined && v !== ''))
+  const present = (k: string) => raw[k] !== undefined
   const problems: string[] = []
 
   const isProduction = raw.NODE_ENV === 'production' || raw.VERCEL_ENV === 'production'

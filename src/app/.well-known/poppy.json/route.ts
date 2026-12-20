@@ -1,7 +1,6 @@
-import { buildPoppyJson } from '@/lib/poppy/discovery'
+import { publicOrigin } from '@/server/config/public'
+import { handlePoppyJson } from '@/server/poppy/discovery'
 
-export function GET() {
-  return Response.json(buildPoppyJson(), {
-    headers: { 'Cache-Control': 'public, max-age=300' },
-  })
+export function GET(request: Request) {
+  return handlePoppyJson(request, publicOrigin())
 }

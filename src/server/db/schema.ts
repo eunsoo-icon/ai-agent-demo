@@ -1,5 +1,5 @@
 // Drizzle schema. Source of truth: docs/design.md §9.
-// P1 covers subjects, accounts, quests, participations and points_ledger.
+// P1: subjects, accounts, quests, participations, points_ledger. P2: Poppy clients, sessions, replay, rate limits.
 // Append-only triggers for points_ledger live in a custom SQL migration (drizzle/0001_*.sql).
 
 import { sql } from 'drizzle-orm'
@@ -12,6 +12,7 @@ import {
   jsonb,
   numeric,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -183,4 +184,64 @@ export const pointsLedger = pgTable(
     check('ledger_adjustment_note_ck', sql`${t.reason} <> 'adjustment' OR ${t.note} IS NOT NULL`),
     index('ledger_subject_idx').on(t.subjectId, t.createdAt.desc()),
   ],
+)
+
+// ---------------------------------------------------------------- Poppy (P2, design §9.2 "Poppy 테이블")
+
+export const REPLAY_KINDS = ['session', 'assertion'] as const
+
+/** Agents we have seen, and the block switch (design §11.5). */
+export const poppyClients = pgTable('poppy_clients', {
+  clientId: text('client_id').primaryKey(),
+  displayName: text('display_name'),
+  logoUri: text('logo_uri'),
+  blocked: boolean('blocked').notNull().default(false),
+  firstSeenAt: tstz('first_seen_at').notNull().defaultNow(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+})
+
+/**
+ * Poppy Sessions (spec §5.4, §5.5). The first verified Session JWT fixes `sub` and `agent_id`;
+ * later ones with other values are rejected (design §3.2 step 9).
+ */
+export const poppySessions = pgTable(
+  'poppy_sessions',
+  {
+    clientId: text('client_id').notNull(),
+    sid: text('sid').notNull(),
+    poppyUserId: text('poppy_user_id').notNull(),
+    agentId: text('agent_id'),
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'set null' }),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    lastSeenAt: tstz('last_seen_at').notNull().defaultNow(),
+    endedAt: tstz('ended_at'),
+  },
+  (t) => [primaryKey({ columns: [t.clientId, t.sid] }), index('sessions_account_idx').on(t.accountId)],
+)
+
+/** Used JWT ids, shared by every function instance (design §11.3). */
+export const poppyReplay = pgTable(
+  'poppy_replay',
+  {
+    kind: text('kind', { enum: REPLAY_KINDS }).notNull(),
+    clientId: text('client_id').notNull(),
+    jti: text('jti').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.kind, t.clientId, t.jti] }),
+    check('replay_kind_ck', sql`${t.kind} IN (${inList(REPLAY_KINDS)})`),
+    index('replay_expires_idx').on(t.expiresAt),
+  ],
+)
+
+/** Fixed-window request counters (design §11.2). */
+export const rateLimitCounters = pgTable(
+  'rate_limit_counters',
+  {
+    key: text('key').notNull(),
+    windowStart: tstz('window_start').notNull(),
+    count: integer('count').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.windowStart] }), index('rl_window_idx').on(t.windowStart)],
 )

@@ -1,14 +1,14 @@
-import { PoppyError, poppyErrorResponse } from '@/lib/poppy/errors'
-import { readPoppySession } from '@/lib/poppy/request'
-import { QUESTS } from '@/lib/quests'
+import { connection } from 'next/server'
+
+import { handleListQuests } from '@/server/api/quests'
+import { appDeps } from '@/server/context'
+import { withErrors } from '@/server/http/errors'
+
+const handler = withErrors((request: Request) => handleListQuests(request, appDeps()))
 
 export async function GET(request: Request) {
-  try {
-    // Verified so a bad agent signature fails loudly; the list itself is the same for everyone.
-    await readPoppySession(request)
-  } catch (err) {
-    if (err instanceof PoppyError) return poppyErrorResponse(err)
-    throw err
-  }
-  return Response.json({ quests: QUESTS }, { headers: { 'Cache-Control': 'no-store' } })
+  // Per-request route: stop prerendering before anything opens a DB connection at build time.
+  // Outside withErrors, so Next.js sees the prerender interruption instead of a 500.
+  await connection()
+  return handler(request)
 }

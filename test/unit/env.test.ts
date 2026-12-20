@@ -22,6 +22,15 @@ describe('parseEnv', () => {
     expect(env.LOG_LEVEL).toBe('info')
   })
 
+  it('treats empty values as unset, like blank lines copied from .env.example', () => {
+    const env = parseEnv({ DATABASE_URL: '', CRON_SECRET: '', IDENTITY_HMAC_KEYS: '', PUBLIC_ORIGIN: '', CHAIN_ID: '' })
+    expect(env.DATABASE_URL).toBeUndefined()
+    expect(env.CRON_SECRET).toBeUndefined()
+    expect(env.IDENTITY_HMAC_KEYS).toBeUndefined()
+    expect(env.PUBLIC_ORIGIN).toBe('http://localhost:3000')
+    expect(env.CHAIN_ID).toBe(BASE_SEPOLIA_CHAIN_ID)
+  })
+
   it('strips a trailing slash from PUBLIC_ORIGIN and rejects a path', () => {
     expect(parseEnv({ PUBLIC_ORIGIN: 'https://quest.example/' }).PUBLIC_ORIGIN).toBe('https://quest.example')
     expect(errorOf({ PUBLIC_ORIGIN: 'https://quest.example/app' })).toContain('PUBLIC_ORIGIN')
