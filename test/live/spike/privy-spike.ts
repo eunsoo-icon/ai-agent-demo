@@ -11,6 +11,7 @@
  *   pnpm spike:privy idem     idempotency key and reference_id behaviour (U-06)
  *   pnpm spike:privy idem-reject  whether a rejected request takes its reference_id (U-06)
  *   pnpm spike:privy idem-recheck [file]  resend an earlier idem request to probe key retention (U-06)
+ *   pnpm spike:privy secret-check  app secret rotation: old and new secrets side by side (U-17)
  *
  * Secrets go to .env.local only and are never printed. Results (ids, statuses, errors) are written
  * to test/live/spike/results/ (gitignored) and summarised on stdout.
@@ -789,9 +790,60 @@ async function idemRecheck(): Promise<Result> {
   }
 }
 
+// ---------------------------------------------------------------- secret-check (U-17, app secret)
+//
+// Staged app secret rotation: add a second secret in the dashboard and put it in .env.local as
+// PRIVY_APP_SECRET_NEXT, run this (both should work), delete the old secret in the dashboard, run
+// this again (old 401, new works). On that second run the new secret replaces PRIVY_APP_SECRET.
+
+const NEXT_SECRET = 'PRIVY_APP_SECRET_NEXT'
+
+async function probeSecret(label: string, secret: string): Promise<Result> {
+  const client = new PrivyClient({ appId: requireEnv('PRIVY_APP_ID'), appSecret: secret, maxRetries: 0 })
+  try {
+    // Read-only call.
+    const w = await client.wallets().get(requireEnv('SPIKE_WALLET_ID'))
+    return { case: label, outcome: 'ok', walletMatches: w.id === process.env.SPIKE_WALLET_ID }
+  } catch (err) {
+    const unauthorized = err instanceof APIError && (err.status === 401 || err.status === 403)
+    return { case: label, outcome: unauthorized ? 'unauthorized' : 'failed_other', ...describeError(err) }
+  }
+}
+
+async function secretCheck(): Promise<Result> {
+  const current = requireEnv('PRIVY_APP_SECRET')
+  const next = process.env[NEXT_SECRET]
+  const probes = [await probeSecret('current', current)]
+  if (next) probes.push(await probeSecret('next', next))
+  const [cur, nxt] = probes
+  let phase: string
+  let promoted = false
+  if (!next) phase = cur.outcome === 'ok' ? 'single secret works' : 'current secret fails'
+  else if (cur.outcome === 'ok' && nxt.outcome === 'ok') phase = 'overlap: both secrets work (delete the old one in the dashboard, then run again)'
+  else if (cur.outcome === 'unauthorized' && nxt.outcome === 'ok') {
+    // The old secret is dead, so there is nothing left to keep it for.
+    upsertEnv({ PRIVY_APP_SECRET: next, [NEXT_SECRET]: '' })
+    promoted = true
+    phase = 'old secret revoked, new secret promoted'
+  } else phase = 'unexpected'
+  return { phase, promoted, probes }
+}
+
 // ---------------------------------------------------------------- main
 
-const steps: Record<string, () => Promise<Result>> = { setup, inspect, deny, guard, allow, rotate, 'rotate-direct': rotateDirect, idem, 'idem-reject': idemReject, 'idem-recheck': idemRecheck }
+const steps: Record<string, () => Promise<Result>> = {
+  setup,
+  inspect,
+  deny,
+  guard,
+  allow,
+  rotate,
+  'rotate-direct': rotateDirect,
+  idem,
+  'idem-reject': idemReject,
+  'idem-recheck': idemRecheck,
+  'secret-check': secretCheck,
+}
 
 async function main() {
   const step = process.argv[2]

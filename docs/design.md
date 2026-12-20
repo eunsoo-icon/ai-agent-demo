@@ -1683,7 +1683,7 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | 비밀값 | 평시 교체 | 노출 의심 시 |
 |---|---|---|
 | signer authorization key | 새 P-256 키 생성 → 기존 키로 서명해 key quorum `public_keys` 를 [기존, 새] 로 변경 → Vercel env 교체·재배포 → 새 키로 서명해 [새] 로 변경 (`scripts/rotate-signer-key.ts`). quorum ID 가 같으므로 지갑의 signer 를 다시 추가할 필요가 없다. **P1 확인 (U-17)**: 두 키가 함께 있는 동안 어느 키로도 대납 실행이 확정되므로 무중단이다. [새] 로 바꾼 직후 기존 키는 401 이고, 지갑의 `additional_signers` 는 그대로다. 새 키는 quorum 을 바꾸기 전에 비밀 저장소에 먼저 넣는다 | 기존 키로 서명해 [새] 로 한 번에 변경(P1 확인: 유출된 키가 자기 자신을 빼는 요청이 통한다), 긴급 중지 스위치 ON, 감사 로그·Privy 거래 목록 점검. 정책이 범위를 제한하므로 피해는 허용 컨트랙트 호출(value 0)로 한정된다. 단 아래 "quorum 탈취 위험" 참고 |
-| `PRIVY_APP_SECRET` | Privy 대시보드에서 재발급 → env 교체 → 재배포. 재발급 시 기존 시크릿이 바로 끊기는지는 미확인 (U-17 나머지, 운영자가 대시보드에서 확인). 확인 전에는 긴급 중지 스위치를 켜고 교체한다 | 같음 + 긴급 중지 |
+| `PRIVY_APP_SECRET` | Privy 대시보드는 앱 시크릿을 여러 개 둘 수 있다. 새 시크릿 추가 → env 교체·재배포 → 기존 시크릿 삭제 순서로 바꾼다 (`pnpm spike:privy secret-check`). **P1 확인 (U-17)**: 겹침 구간에는 두 시크릿이 모두 유효하므로 무중단이다. 대시보드에서 지운 시크릿은 바로 `401 Invalid app ID or app secret.` 이 된다 | 새 시크릿 추가 → env 교체·재배포 → 기존 시크릿 즉시 삭제(바로 무효가 된다) + 긴급 중지 |
 | 정책 owner key | 오프라인 보관. 교체 시 새 quorum 생성 → 정책 owner 변경 | 정책 수정 이력 확인 후 owner 변경 |
 | `PRIVY_WEBHOOK_SECRET` | 대시보드에서 교체 | 같음. 웹훅은 신호일 뿐이라 위조돼도 판정은 재조회로 한다 |
 | `DATABASE_URL` | Neon 에서 역할 비밀번호 변경 → env 교체 | 같음 + 접속 로그 확인 |
@@ -1806,16 +1806,16 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 
 | 단계 | 범위 | 완료 조건 | 의존성 | 연결 SC |
 |---|---|---|---|---|
-| **P1 기반과 외부 검증** | (1) DB: Drizzle 스키마 일부(subjects, accounts, quests, participations, points_ledger + 트리거), PGlite 테스트 기반, env 검증, 로거. (2) 컨트랙트: Badge, MockPartnerDex, forge 테스트, Base Sepolia 배포. (3) **Privy 기술 검증 스크립트** (`test/live/spike`): 정책·owner·key quorum 생성, 테스트 지갑에 signer 추가, 스폰서 실행, 정책 거부 5종, 7702 권한 필요 여부, value·주소 형식, tx 해시·UserOperationEvent 확보, 웹훅 수신, key quorum 키 교체 | U-01~U-04, U-06~U-08, U-17 이 확인 또는 대안 확정. 원장 트리거 테스트 통과. 컨트랙트 주소 확정. 이 문서 §5, §6.5, §16.3 갱신 | 없음. Privy 앱 생성(운영자) | SC-03 일부 (T-02-a 원형) |
+| **P1 기반과 외부 검증** | (1) DB: Drizzle 스키마 일부(subjects, accounts, quests, participations, points_ledger + 트리거), PGlite 테스트 기반, env 검증, 로거. (2) 컨트랙트: Badge, MockPartnerDex, forge 테스트, Base Sepolia 배포. (3) **Privy 기술 검증 스크립트** (`test/live/spike`): 정책·owner·key quorum 생성, 테스트 지갑에 signer 추가, 스폰서 실행, 정책 거부 5종, 7702 권한 필요 여부, value·주소 형식, tx 해시·UserOperationEvent 확보, key quorum 키 교체, 재전송 키·reference_id 동작 | U-01~U-04, U-06, U-08, U-17 이 확인 또는 대안 확정(U-07 웹훅은 P6 로 이관). 원장 트리거 테스트 통과. 컨트랙트 주소 확정. 이 문서 §5, §6.5, §16.3 갱신 | 없음. Privy 앱 생성(운영자) | SC-03 일부 (T-02-a 원형) |
 | **P2 Poppy signed-out** | §14.2 의 세션 검증 수정 전부, 리플레이·세션·한도 DB 저장소, 오류 모델, 퀘스트 목록 DB 화, OpenAPI 1차, 가짜 에이전트 라이브러리(signed-out), 언어 프록시와 `[lang]` 골격 | 가짜 에이전트가 발견 → 목록까지 자동 테스트 통과. T-04, T-05-a 통과 | P1 DB | SC-02 일부, SC-03 일부 |
 | **P3 계정과 인가 서버** | Privy 로그인·웹 세션, 계정 생성·가입 퀘스트, 위임 동의·signer 확인, OAuth 메타데이터·authorize·consent·token·revoke, scope 강제, 연결 목록·해제, `auth` 블록 게시 | 가짜 에이전트 레벨 1·2 sign-in, 토큰 사용, 폐기 후 거부. T-05-b~d, T-02-d, T-06(계정·grant) 통과 | P1 Privy 검증, P2 | SC-02 일부, SC-03 |
 | **P4 퀘스트 실행** | 템플릿, 실행기, 상태 기계, 4중 확인 경로(대기, 웹훅, 지연, cron), 보상 한도, 가스 예산·자동 중지, signer quorum 감시(§12.5), 원장 기록, 웹 참여 버튼 | SC-02 레벨 2 전체 흐름 통과(Anvil + Fake Wallet). 실연동 1회 성공. T-01 전부, T-02-a~c 통과 | P1 컨트랙트, P3 | **SC-02**, SC-03 |
 | **P5 웹 완성·추천·탈퇴** | 화면 전체(ko/en), 추천 코드·프롬프트·3경로 귀속·보상, 리더보드, 설정(내보내기, 탈퇴), 브라우저 에이전트 E2E, 운영 스크립트(ops:report, points:adjust, quests:sync) | 모든 Must FR 구현. §11.1 의 T-01~T-06 전부 통과 | P4 | **SC-03** |
-| **P6 공개 배포와 실사용** | Vercel 배포, env 등록, cron, Privy 웹훅 URL, 가짜 에이전트 레벨 3 게시·실행, 피클·Muse 실사용 테스트, 추천 확산 | SC-01 기록 완료, SC-04 1명 이상. 선택: `/poppy/tasks`·feedback(FR-INT-07), skill_index, MCP(FR-INT-09), 브라우저 결합(규격 §6) | P5 | **SC-01, SC-04** |
+| **P6 공개 배포와 실사용** | Vercel 배포, env 등록, cron, Privy 웹훅 URL 등록과 실수신 확인(U-07, P1 에서 이관), 가짜 에이전트 레벨 3 게시·실행, 피클·Muse 실사용 테스트, 추천 확산 | SC-01 기록 완료, SC-04 1명 이상. 선택: `/poppy/tasks`·feedback(FR-INT-07), skill_index, MCP(FR-INT-09), 브라우저 결합(규격 §6) | P5 | **SC-01, SC-04** |
 
 FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다. 우선순위가 Could 라서 표에서는 P6 에 두었다.
 
-**P1 진행 상황 (2026-12-20)**
+**P1 진행 상황 (2026-12-20 완료)**
 
 | 항목 | 상태 |
 |---|---|
@@ -1824,9 +1824,10 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | 컨트랙트, forge 테스트, Base Sepolia 배포 | 완료. `AgentQuestBadge` `0x0e6F2184519c778FF9B16694532d6b5156ba27ce`, `MockPartnerDex` `0x3c02E38B5D44311fC90c3F9723e8e42482a0cea1` |
 | Privy 검증 `pnpm spike:privy setup·inspect·deny·guard` | 완료. U-08 확인, U-02 일부 확인(§5.3 value 조건 무효), T-02-a 원형, T-02-b(원격 정책 = 설정), T-02-c(앱 시크릿·signer 키로 정책 수정 불가, owner 키만 가능) 확인. 실제 컨트랙트가 있으면 Privy 는 정책보다 시뮬레이션을 먼저 돌려 revert 하는 요청(`transferFrom`, 상한 초과 swap, DEX 주소로 mint)을 정책 판단 전에 막는다. 정책의 함수 고정은 시뮬레이션이 성공하는 `setApprovalForAll` 거부로 따로 확인했다 |
 | Privy 검증 `allow` (대납 실행, receipt, U-01·U-03·U-04) | 완료. 대납 mint 1건, swap 2건 확정. U-01·U-03·U-04 확인, U-02 나머지 확인(value 생략 허용, 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용). 가스 비용 측정 방식 변경(§6.6) |
-| key quorum 교체 `pnpm spike:privy rotate·rotate-direct` (U-17) | 완료. 평시 교체(겹침 구간 무중단)와 즉시 교체 모두 확인, 지갑 signer 재등록 불필요. quorum 탈취 위험 발견, cron 감시로 대응 결정(§12.5, Q-13). 앱 시크릿 재발급 동작은 운영자 확인 대기 |
+| key quorum 교체 `pnpm spike:privy rotate·rotate-direct` (U-17) | 완료. 평시 교체(겹침 구간 무중단)와 즉시 교체 모두 확인, 지갑 signer 재등록 불필요. quorum 탈취 위험 발견, cron 감시로 대응 결정(§12.5, Q-13) |
 | 재전송 키·reference_id `pnpm spike:privy idem·idem-reject` (U-06) | 완료. `reference_id` 가 앱 안에서 고유해 재시도 규칙을 바꿨다(§6.4, §6.3) |
-| 웹훅(U-07) | 대기. 공개 URL 이 필요해 P6 로 미룰 수 있다 |
+| 웹훅(U-07) | P6 로 이관 (2026-12-20 결정). 공개 URL 이 필요하다. P4 의 웹훅 핸들러는 svix 서명 규격에 맞춰 만들고 서명한 가짜 페이로드로 테스트한다. 실수신 확인 전까지는 대기·지연 확인·cron 세 경로로 운영한다 |
+| 앱 시크릿 교체 `pnpm spike:privy secret-check` (U-17 나머지) | 완료. 시크릿 여러 개 지원, 겹침 구간 두 시크릿 모두 유효, 삭제 즉시 401. 개발 앱 시크릿은 이 확인으로 새 값으로 바뀌었다 |
 
 로컬 실행 메모: 이 개발 머신은 WARP 가 TLS 를 재서명하므로 Node 에서 Privy·RPC 를 부를 때 `NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem"` 가 필요하다. 설정하지 않으면 SDK 는 "Connection error." 만 낸다.
 
@@ -1889,7 +1890,7 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | U-04 | tx 해시를 얻는 시점, 번들 receipt 안의 `UserOperationEvent`, EntryPoint 버전·주소 | P1 | **확인 (2026-12-20)**: 제출 응답의 `hash` 는 빈 문자열이고 `transaction_id`·`user_operation_hash` 가 온다. `transactions().get` 이 수 초 안에 `confirmed` 와 `transaction_hash` 를 준다. EntryPoint v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032`. `paymaster` 는 0 주소, `actualGasCost` 는 0 이라 가스 비용은 `actualGasUsed × effectiveGasPrice` 로 잰다 (§6.6) |
 | U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인 | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
 | U-06 | Privy idempotency key 보관 기간 | P1 | **확인 (2026-12-20)**: 보관 기간은 문서에 없고, 1분 뒤 같은 키 재전송은 같은 거래를 재생했다(거래 확정 후에도). 대신 `reference_id` 가 앱 안에서 고유하게 강제돼서 보관 기간과 상관없이 시도당 한 번 실행이 보장된다. 같은 키에 다른 본문은 400, 거부된 요청은 reference 를 차지하지 않는다, `GET /v1/transactions?reference_id=` 는 제출 직후부터 조회된다. 이에 따라 `reference_id = {participation.id}:{attempt}` 로 바꿨다 (§6.4). 장기 보관 여부는 `pnpm spike:privy idem-recheck` 로 하루 뒤 다시 볼 수 있다(참고용) |
-| U-07 | 무료 단계 웹훅 제공과 svix 헤더 형식 | P1 | 웹훅 없이 대기·지연 확인·cron 세 경로로 운영하고 GitHub Actions 10분 스케줄을 기본으로 켠다 |
+| U-07 | 무료 단계 웹훅 제공과 svix 헤더 형식 | P6 (P1 에서 이관) | 웹훅 없이 대기·지연 확인·cron 세 경로로 운영하고 GitHub Actions 10분 스케줄을 기본으로 켠다 |
 | U-08 | 지갑 조회 응답에서 signer 별 정책 ID 필드 이름 | P1 | **확인 (2026-12-20)**: `additional_signers[].override_policy_ids` (지갑 기본 정책은 `policy_ids`) |
 | U-09 | Privy 신원 토큰의 `linked_accounts` 에 Google 이메일·subject 가 들어 있는지 | P3 | 서버에서 Privy 사용자 API 로 조회 |
 | U-10 | Privy 사용자 삭제 후(지갑 soft delete) 우리 signer 가 그 지갑으로 서명할 수 있는지 | P1 | 탈퇴는 signer 제거 확인 후에만 진행하므로 영향은 제거에 실패한 예외 경우뿐. 그 경우 실행기는 `accounts` 행이 없어 호출 자체가 불가 |
@@ -1899,7 +1900,7 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | U-14 | Web3Auth/Smart Accounts Kit 의 delegation 세부(Base Sepolia 지원, caveat 종류, 해제 비용) | Privy 가 막힐 때만 | §5.1 대안 경로의 상세 설계를 새로 쓴다 |
 | U-15 | RFC 10027 (BCP 247) §2 세부 권고 | P3 착수 시 원문 확인 | 현재는 가이드 수준(짧은 수명, 동의 화면 경고, 한도)으로 반영 |
 | U-16 | `RateLimit`·`RateLimit-Policy` 헤더 초안 버전 | P2 | 헤더 생략 (규격 요구는 429 + Retry-After 뿐) |
-| U-17 | key quorum 키 교체와 앱 시크릿 재발급 시 무중단 여부 | P1 | **key quorum 확인 (2026-12-20)**: 같은 quorum ID 안에서 공개키만 바꿀 수 있고, [기존, 새] 겹침 구간에서 두 키 모두 대납 실행이 확정돼 무중단이다. 교체 후 기존 키는 401. 수정 권한은 quorum 구성원 키에만 있다(§12.5 탈취 위험, 감시로 대응 Q-13). 앱 시크릿 재발급은 미확인: 확인 전에는 짧은 점검 시간(긴급 중지 스위치 ON)을 두고 교체 |
+| U-17 | key quorum 키 교체와 앱 시크릿 재발급 시 무중단 여부 | P1 | **key quorum 확인 (2026-12-20)**: 같은 quorum ID 안에서 공개키만 바꿀 수 있고, [기존, 새] 겹침 구간에서 두 키 모두 대납 실행이 확정돼 무중단이다. 교체 후 기존 키는 401. 수정 권한은 quorum 구성원 키에만 있다(§12.5 탈취 위험, 감시로 대응 Q-13). 앱 시크릿도 확인: 대시보드가 여러 개를 지원하고 겹침 구간에 둘 다 유효, 삭제 즉시 401 이라 무중단 교체가 된다 |
 
 ### 16.4 요구사항에 대한 질문과 결정 (2026-12-20 결정)
 
