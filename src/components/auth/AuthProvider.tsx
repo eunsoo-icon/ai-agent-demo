@@ -2,10 +2,11 @@
 
 import { getIdentityToken, PrivyProvider, useLogin, useLogout, usePrivy, useSigners, useWallets } from '@privy-io/react-auth'
 import { useRouter } from 'next/navigation'
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import { baseSepolia } from 'viem/chains'
 
 import type { AuthUiConfig } from './config'
+import { markSignInRequested, shouldStartWebSession, takeSignInRequest } from './signInIntent'
 
 // Sign-in for the web pages that need it (consent, login, me). Components below use `useAuth()`
 // only, so they work the same with Privy and with the test-only fake provider.
@@ -106,17 +107,15 @@ function PrivyAuth({
   const { addSigners } = useSigners()
   const { logout } = useLogout()
   const { router, busy, failed, run } = useSessionState()
-  // useLogin's onComplete also fires for users who were already signed in to Privy; only act on
-  // a sign-in this page asked for.
-  const requested = useRef(false)
+  // Google sign-in returns on a new page load, so the request mark lives in sessionStorage
+  // (signInIntent.ts). Privy also calls onComplete for Users it restored from an earlier visit.
   const { login } = useLogin({
-    onComplete: () => {
-      if (!requested.current) return
-      requested.current = false
+    onComplete: ({ wasAlreadyAuthenticated }) => {
+      if (!shouldStartWebSession(takeSignInRequest(), wasAlreadyAuthenticated)) return
       void run(getIdentityToken)
     },
     onError: () => {
-      requested.current = false
+      takeSignInRequest()
     },
   })
 
@@ -131,7 +130,7 @@ function PrivyAuth({
           void run(getIdentityToken)
           return
         }
-        requested.current = true
+        markSignInRequested()
         login()
       },
       signOut: async () => {

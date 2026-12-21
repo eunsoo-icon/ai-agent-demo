@@ -14,6 +14,12 @@ pnpm install
 pnpm dev
 ```
 
+TLS 를 재서명하는 프록시(Cloudflare WARP 등) 뒤에서는 Node 가 그 인증서를 믿지 않아 서버발 HTTPS(Privy 키 조회 등)가 `SELF_SIGNED_CERT_IN_CHAIN` 으로 실패한다. 로그인이 `[auth] identity token rejected` 로 막히면 그 CA 를 붙여 띄운다.
+
+```bash
+NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem" pnpm dev
+```
+
 ## 확인
 
 ```bash

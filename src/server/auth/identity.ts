@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import type { PrivyClient } from '@privy-io/node'
 
 import { ApiError } from '@/server/http/errors'
+import { createLogger } from '@/server/log'
 
 // Who is signing in on the web (design §4.1, §4.2). Privy in production; a fake for tests and local
 // end-to-end runs (AUTH_PROVIDER=fake, refused in production by env.ts).
@@ -23,6 +24,8 @@ export interface IdentityProvider {
   /** Current identity of a known user, read from the provider at sign-up time. */
   getIdentity(privyUserId: string): Promise<Identity>
 }
+
+const log = createLogger('auth')
 
 function rejected(message: string): never {
   throw new ApiError('invalid_request', message)
@@ -45,7 +48,10 @@ export class PrivyIdentityProvider implements IdentityProvider {
     try {
       // Checks ES256 signature, iss=privy.io, aud=app id and expiry (design §4.2).
       user = await this.privy.utils().auth().verifyIdentityToken(token)
-    } catch {
+    } catch (e) {
+      // Privy reports a failed key download (JWKS) the same way as a bad signature, so the reason
+      // is logged for the operator; locally, a TLS-intercepting proxy is the usual cause.
+      log.warn('identity token rejected', { reason: e instanceof Error ? e.message : String(e) })
       rejected('sign-in token is invalid or expired')
     }
     return identityFromPrivyUser(user)
