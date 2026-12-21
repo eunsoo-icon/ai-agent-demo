@@ -736,7 +736,7 @@ sequenceDiagram
 
 - 서버가 `eth_sendTransaction` 에 `sponsor: true`, `caip2: "eip155:84532"` 를 넣는다. Privy 는 EIP-7702 + 페이마스터로 대납하고, 응답에는 `hash` 가 비어 있고 `user_operation_hash` 와 `transaction_id` 가 온다 (Privy "eth_sendTransaction" API 예시). tx 해시는 이후 거래 조회나 웹훅으로 얻는다 (§6.5).
 - 대시보드에서 가스 대납 체인을 Base Sepolia 만 켠다. "클라이언트에서 대납 허용" 은 끈다. 서버를 거치지 않은 대납 요청이 생기지 않게 한다 (Privy "Gas sponsorship setup").
-- 스폰서 기능은 TEE 실행 앱에서만 된다 (Privy 문서). 새 앱의 기본값은 미확인 (U-05).
+- 스폰서 기능과 사용자 지갑의 session signer 추가(`addSigners`)는 TEE 실행 앱에서만 된다 (Privy 문서). **확인 (2026-12-21)**: 새 앱의 기본값은 On-device 실행이다. 이 상태의 `addSigners` 는 "Specifying signers in addSessionSigners is only supported for TEE execution" 으로 실패하고, 서버는 `wallet_not_ready` 로 가입을 거절한다(설계대로). TEE 이전은 대시보드 Wallets → Advanced 의 "Request access to migrate to TEE" 로 Privy 지원에 요청하며 되돌릴 수 없다. 기존 On-device 지갑은 다음 로그인 때 TEE 로 옮겨진다 (Privy "TEE wallet migration guide", U-05).
 - 예산과 자동 중지는 §6.6.
 
 ### 5.6 지갑 내보내기와 직접 사용 (FR-WAL-05, D-11)
@@ -763,7 +763,7 @@ sequenceDiagram
 | `kind` | `signup` / `onchain` / `referral` |
 | `status` | `draft`(준비) / `active`(진행) / `paused`(중지) / `ended`(종료) |
 | `startsAt`, `endsAt` | 기간. 범위 밖이면 참여 불가 |
-| `rewardPoints` | 1회 완료 보상. **수치는 이 설계서에서 정하지 않는다.** 운영자가 P4 전에 정한다 (Q-08 결정) |
+| `rewardPoints` | 1회 완료 보상. **수치는 이 설계서에서 정하지 않는다.** 운영자가 `config/quests.ts` 에서 정한다 (Q-08, 2026-12-21 결정 — §16) |
 | `rewardCapPoints` | 총 보상 한도. 예약분 + 지급분이 넘으면 참여 차단 |
 | `template` | 온체인 퀘스트의 실행 템플릿 ID (§6.2) |
 | `gasBudgetWei` | 퀘스트별 가스 예산 (§6.6) |
@@ -1842,7 +1842,7 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | DB 저장소 | 완료. `poppy_clients`, `poppy_sessions`, `poppy_replay`, `rate_limit_counters` (마이그레이션 `0002_poppy_signed_out`). 리플레이·한도 행은 삽입 시 1% 확률로 정리 (cron 정리는 P4) |
 | 요청 한도 (§11.2) | 미검증(IP)·에이전트·에이전트 사용자·새 세션 4종 완료. 계정 단위 한도는 해당 기능 단계에서 붙인다. `x-forwarded-for` 가 없으면 `unknown` 한 키로 묶는다 (Vercel 은 항상 넣는다). 사용자 키는 Poppy User ID 원문 대신 해시를 쓴다 |
 | 오류 모델 (§3.6) | 완료. `src/server/http/errors.ts`: 코드별 상태, `WWW-Authenticate`, 정수 `Retry-After`, 예상 밖 오류는 불투명 500 |
-| 퀘스트 목록 DB 화 | 완료. `config/quests.ts` → `syncQuests()` (카운터 보존), `GET /api/v1/quests`, `/api/v1/quests/{id}`. `my_status` 는 계정이 생기는 P3 에서. 운영 스크립트 `quests:sync` 는 §15 P5 범위. 4개 퀘스트는 Q-08 수치가 정해질 때까지 `draft`(목록 비노출) |
+| 퀘스트 목록 DB 화 | 완료. `config/quests.ts` → `syncQuests()` (카운터 보존), `GET /api/v1/quests`, `/api/v1/quests/{id}`. `my_status` 는 계정이 생기는 P3 에서. 운영 스크립트 `quests:sync` 는 §15 P5 범위. 4개 퀘스트는 P4 실행기가 준비될 때까지 `draft`(목록 비노출). Q-08 수치는 2026-12-21 반영 |
 | OpenAPI 1차 | 완료. zod 레지스트리에서 생성, signed-out 두 경로, 공통 오류, Poppy 헤더 설명. 보안 스킴은 P3 |
 | 발견 문서 (§3.1) | 완료. 요청 호스트가 `PUBLIC_ORIGIN` 과 다르면 404. `auth`·`tasks` 는 P3·P6 |
 | 가짜 에이전트 (signed-out) | 완료. `test/fake-agent/agent.ts` (ES256·PS384 루트 키, delegation, Session JWT, 발견). `test/integration/agent-flow.test.ts` 가 발견 → OpenAPI → 목록·단건을 자동 검증 |
@@ -1866,12 +1866,12 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | 가짜 에이전트 | 레벨 1·2 완료. PKCE, authorize URL, client assertion(ES256·PS384), 코드 교환, refresh, 폐기, 콜백 `iss`·`state` 검사, 인가 서버 발견(§3.2). 레벨 2 는 §13.2 |
 | 완료 조건 | 레벨 1 (`test/integration/oauth/signin.test.ts`): 발견 → sign-in → `/me`·`my_status` → refresh → 폐기 후 `invalid_token`·`invalid_grant`. 레벨 2 (`test/e2e/signin.spec.ts`): 브라우저로 가짜 로그인·위임 동의·연결 → 토큰으로 `/me` → 웹에서 연결 끊기 → 401. T-05-b(assertion jti 재사용), T-05-c(코드 재사용 → grant 폐기), T-05-d(회전된 refresh 재사용 → grant 폐기), T-02-d, T-06-a·b·c 통과. vitest 308개, Playwright 3개 |
 | 뒤집기 확인 | 새 검증 로직 38곳을 하나씩 뒤집어 확인. 36곳은 바로 테스트가 실패했다. alg 허용 목록은 `jwtVerify` 의 `algorithms` 가 두 번째 방어선이라 두 곳을 함께 뒤집었을 때 실패했다. 가입 보상 한도의 조건부 UPDATE 는 동시 가입 경쟁용이라 연결 하나인 PGlite 에서 재현되지 않는다. 순차 상황은 `unavailableReason()` 과 DB CHECK 가 막고 테스트로 확인했다 |
-| 남은 것 | (1) 실제 Privy Google 로그인·`addSigners`·계정 생성의 수동 확인 (아래 준비 필요). 자동 확인은 Privy 모드 동의 화면에서 Privy 모달이 뜨고 콘솔 오류가 없는 데까지. (2) 동의 화면의 추천 코드 입력칸과 `/me` 의 `referral.url`·`referred` 는 P5. (3) 만료 토큰·인가 요청의 cron 정리는 P4 (지금은 삽입 시 1% 확률 정리) |
+| 남은 것 | (1) 실제 Privy 수동 확인: Google 로그인 → 웹 세션 생성까지 확인(2026-12-21). `addSigners`·계정 생성은 Privy 앱의 TEE 이전 대기(§5.5, U-05). 확인 중 고친 것: Google 리다이렉트 뒤 웹 세션을 만들지 않던 문제(로그인 요청 표시를 sessionStorage 로, `src/components/auth/signInIntent.ts`), identity token 거부 사유 `[auth]` 로그. (2) 동의 화면의 추천 코드 입력칸과 `/me` 의 `referral.url`·`referred` 는 P5. (3) 만료 토큰·인가 요청의 cron 정리는 P4 (지금은 삽입 시 1% 확률 정리) |
 | 기타 | Next 16 `cacheComponents` 에서 쿠키·시계·DB 를 읽는 화면 컴포넌트는 `<Suspense>` 안에서 `await connection()` 을 먼저 부른다(개발 서버가 프리렌더 중 `Date.now()` 를 막는다). 추천 프롬프트 영어 문구 변경(§7.2), IP 카운터 키 해시(§11.2) |
 
 Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인 수단은 Google 만, 허용 origin 에 `http://localhost:3000`, embedded 지갑은 로그인 시 생성(클라이언트 설정 `createOnLogin: 'users-without-wallets'`), 신원 토큰(identity token) 발급 켜기. `.env.local` 에 `DATABASE_URL`(Neon 개발 DB, `pnpm db:migrate`), `IDENTITY_HMAC_KEYS`, `PRIVY_SIGNER_ID`, `PRIVY_POLICY_ID`.
 
-로컬 실행 메모: 이 개발 머신은 WARP 가 TLS 를 재서명하므로 Node 에서 Privy·RPC 를 부를 때 `NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem"` 가 필요하다. 설정하지 않으면 SDK 는 "Connection error." 만 낸다.
+로컬 실행 메모: 이 개발 머신은 WARP 가 TLS 를 재서명하므로 Node 에서 Privy·RPC 를 부를 때 `NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem"` 가 필요하다. 설정하지 않으면 SDK 는 "Connection error." 만 낸다. 웹 로그인에서는 identity token 검증용 JWKS 를 받지 못해 `POST /api/web/session` 이 400 이 된다(`[auth] identity token rejected`).
 
 ---
 
@@ -1930,7 +1930,7 @@ Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인
 | U-02 | 정책의 `value` 비교 형식(hex/10진)과 값 누락 시 동작, 주소 대소문자 처리 | P1 | **확인 (2026-12-20)**: `value` 조건은 효력이 없다(§5.3). 대안을 적용했다: value 0 은 컨트랙트로 강제한다. value 생략 요청은 허용된다. 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용한다 |
 | U-03 | 7702 스폰서 실행에서 대상 컨트랙트의 `msg.sender` 가 사용자 EOA 인지 | P1 | **확인 (2026-12-20)**: 사용자 EOA 다 (`BadgeMinted.to`, `Swap.user` = 지갑 주소) |
 | U-04 | tx 해시를 얻는 시점, 번들 receipt 안의 `UserOperationEvent`, EntryPoint 버전·주소 | P1 | **확인 (2026-12-20)**: 제출 응답의 `hash` 는 빈 문자열이고 `transaction_id`·`user_operation_hash` 가 온다. `transactions().get` 이 수 초 안에 `confirmed` 와 `transaction_hash` 를 준다. EntryPoint v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032`. `paymaster` 는 0 주소, `actualGasCost` 는 0 이라 가스 비용은 `actualGasUsed × effectiveGasPrice` 로 잰다 (§6.6) |
-| U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인 | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
+| U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인. **일부 확인 (2026-12-21)**: 새 앱 기본값은 On-device 이고 TEE 는 지원 요청으로 이전한다(§5.5). 이전 요청 중. 플랜 범위는 지원팀에 질문했고 답 대기 | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
 | U-06 | Privy idempotency key 보관 기간 | P1 | **확인 (2026-12-20)**: 보관 기간은 문서에 없고, 1분 뒤 같은 키 재전송은 같은 거래를 재생했다(거래 확정 후에도). 대신 `reference_id` 가 앱 안에서 고유하게 강제돼서 보관 기간과 상관없이 시도당 한 번 실행이 보장된다. 같은 키에 다른 본문은 400, 거부된 요청은 reference 를 차지하지 않는다, `GET /v1/transactions?reference_id=` 는 제출 직후부터 조회된다. 이에 따라 `reference_id = {participation.id}:{attempt}` 로 바꿨다 (§6.4). 장기 보관 여부는 `pnpm spike:privy idem-recheck` 로 하루 뒤 다시 볼 수 있다(참고용) |
 | U-07 | 무료 단계 웹훅 제공과 svix 헤더 형식 | P6 (P1 에서 이관) | 웹훅 없이 대기·지연 확인·cron 세 경로로 운영하고 GitHub Actions 10분 스케줄을 기본으로 켠다 |
 | U-08 | 지갑 조회 응답에서 signer 별 정책 ID 필드 이름 | P1 | **확인 (2026-12-20)**: `additional_signers[].override_policy_ids` (지갑 기본 정책은 `policy_ids`) |
@@ -1957,7 +1957,7 @@ Q-02 만 기본안과 다르게 정했고, 나머지는 기본안대로다. 요�
 | Q-05 | 모든 에이전트(client_id)를 받을까, 허용 목록만 받을까? | G-02, NFR-SEC-04 | 모두 받고 한도·차단 목록으로 관리 | §11.5 |
 | Q-06 | 웹에서 직접 가입한 사용자도 가입 때 서명 위임에 1회 동의받는 것으로 할까? | FR-WAL-02, UC-03 | 예. 웹 참여도 같은 서버 템플릿 실행을 쓴다 | §4.1, §5.4 |
 | Q-07 | FR-OPS-02 는 관리 화면 없이 스크립트 리포트로 충분한가? | FR-OPS-02 | 스크립트 리포트 | §12.3 |
-| Q-08 | 퀘스트별 포인트, 총 보상 한도, 추천인당 상한, 가스 예산의 초기 수치 | FR-QST-06, FR-REF-03, FR-OPS-04 | 설계서는 수치를 정하지 않는다. P4 전에 정해 `config/quests.ts` 에 넣는다 | §6.1 |
+| Q-08 | 퀘스트별 포인트, 총 보상 한도, 추천인당 상한, 가스 예산의 초기 수치 | FR-QST-06, FR-REF-03, FR-OPS-04 | **결정 (2026-12-21)**, `config/quests.ts`. 퀘스트당 약 1,000회 완료 기준. 보상/총 한도: 가입 50/50,000, 배지 100/100,000, 스왑 150/150,000, 추천 100/50,000(추천인당 10명). 가스 예산: 배지·스왑 각 0.01 ETH (1회 비용 실측은 P4 에서 기록) | §6.1 |
 | Q-09 | 실사용 에이전트가 Device Sign-In 만 지원하면 추가할까? | FR-INT-04, A-01 | MVP 는 Direct 만. P6 실사용 결과로 판단 | §2.3 K-03 |
 | Q-10 | 에이전트별 철회(UC-05)는 우리 서버가 토큰 단계에서 막고, 지갑 정책은 계정 단위 범위만 강제한다. NFR-SEC-02 의 범위를 이렇게 이해해도 될까? | UC-05, NFR-SEC-02 | 그렇게 이해한다. 에이전트마다 별도 signer·정책을 두는 방식은 복잡도에 비해 이득이 작다 | §4.3 |
 | Q-11 | 탈퇴한 사용자의 포인트를 리더보드에서 뺄까, "탈퇴한 사용자" 로 남길까? | FR-RWD-01, FR-RWD-03 | 리더보드에서 뺀다. 원장 행은 그대로 둔다 | §4.4 |

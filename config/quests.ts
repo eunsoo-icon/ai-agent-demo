@@ -1,7 +1,8 @@
 // Operator quest definitions (design §6.1, FR-OPS-01). `pnpm quests:sync` writes them to the DB.
 //
-// Reward values are not set yet: the operator decides them before P4 (design Q-08). Until then
-// every quest stays `draft`, which the agent API does not list.
+// Reward values: Q-08, decided 2026-12-21 (sized for about 1,000 completions per quest; points rank
+// only and have no money value). Quests stay `draft` (not listed to agents) until the P4 executor
+// can run them.
 
 export type QuestKindDef = 'signup' | 'onchain' | 'referral'
 export type QuestStatusDef = 'draft' | 'active' | 'paused' | 'ended'
@@ -34,8 +35,8 @@ export const QUESTS: QuestDefinition[] = [
     status: 'draft',
     startsAt: START,
     endsAt: null,
-    rewardPoints: 0,
-    rewardCapPoints: 0,
+    rewardPoints: 50,
+    rewardCapPoints: 50_000,
     template: null,
     gasBudgetWei: '0',
     title: { ko: '가입하고 지갑 만들기', en: 'Sign up and get a wallet' },
@@ -50,10 +51,10 @@ export const QUESTS: QuestDefinition[] = [
     status: 'draft',
     startsAt: START,
     endsAt: null,
-    rewardPoints: 0,
-    rewardCapPoints: 0,
+    rewardPoints: 100,
+    rewardCapPoints: 100_000,
     template: 'badge-mint-v1',
-    gasBudgetWei: '0',
+    gasBudgetWei: '10000000000000000', // 0.01 ETH
     title: { ko: 'agent-quest 배지 받기', en: 'Mint the agent-quest badge' },
     description: {
       ko: 'Base Sepolia 테스트넷에서 무료 배지 NFT 를 받습니다. 가스비는 서비스가 냅니다.',
@@ -66,10 +67,10 @@ export const QUESTS: QuestDefinition[] = [
     status: 'draft',
     startsAt: START,
     endsAt: null,
-    rewardPoints: 0,
-    rewardCapPoints: 0,
+    rewardPoints: 150,
+    rewardCapPoints: 150_000,
     template: 'mock-dex-swap-v1',
-    gasBudgetWei: '0',
+    gasBudgetWei: '10000000000000000', // 0.01 ETH
     partner: { name: 'Mock Partner DEX', mock: true },
     title: { ko: '모의 파트너 DEX 에서 스왑하기', en: 'Swap on the mock partner DEX' },
     description: {
@@ -83,8 +84,8 @@ export const QUESTS: QuestDefinition[] = [
     status: 'draft',
     startsAt: START,
     endsAt: null,
-    rewardPoints: 0,
-    rewardCapPoints: 0,
+    rewardPoints: 100,
+    rewardCapPoints: 50_000,
     template: null,
     gasBudgetWei: '0',
     referral: { maxRewardedPerReferrer: 10 },
