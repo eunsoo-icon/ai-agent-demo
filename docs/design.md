@@ -1998,7 +1998,7 @@ Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인
 
 | 항목 | 상태 |
 |---|---|
-| 데이터 모델 | 마이그레이션 `0006_referrals_withdrawal_ops` 를 추가했다: `referrals`(source 포함), `privy_cleanup_queue`, `api_usage_hourly`. **Neon 운영 브랜치에는 아직 적용하지 않았다** |
+| 데이터 모델 | 마이그레이션 `0006_referrals_withdrawal_ops` 를 추가했다: `referrals`(source 포함), `privy_cleanup_queue`, `api_usage_hourly`. Neon 운영 브랜치에 적용 완료 (2026-12-21, 마이그레이션 0000~0006) |
 | 화면 (§8.1) | 완료. 모두 ko/en 이다. 홈(시작 프롬프트, 퀘스트 목록, 추천·탈퇴 알림), `/quests/{id}`(상세, 내 상태, 참여 버튼), `/me`(추천 코드·링크·프롬프트와 복사, 포인트 이력, 처리 중이면 5초 자동 갱신), `/me/settings`(내보내기, 탈퇴), `/leaderboard`, `/r/{code}`, 동의 화면 추천 입력칸, 헤더 리더보드 링크, 하단 고지. 영어 에이전트 안내 `/docs/agents` 는 별도 루트 레이아웃을 쓴다 |
 | 빌드 (`cacheComponents`) | `next build` 통과. 퀘스트 상세는 요청 때만 아는 `params` 를 Suspense 안에서 읽는다. 언어 버튼은 `usePathname()` 이 쓰이는 숨은 입력만 Suspense 로 감싸고, 대체값으로 현재 언어 홈 경로를 둔다 |
 | 추천 (§7.2) | 완료. 코드·링크·프롬프트, 귀속 3경로(동의 화면, `PUT /me/referrer`, 링크 쿠키), 24시간·첫 퀘스트 전·자기 코드·재가입 규칙, 확정 트랜잭션 안의 보상·무효 처리, 추천인 상한 |
@@ -2016,7 +2016,7 @@ Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인
 | 뒤집기 확인 | 새 검증 로직 43곳을 하나씩 뒤집었고, 모두 테스트가 실패했다 |
 | 뒤집기에서 처음 살아남은 곳 | 7곳은 앞단 검사나 DB 제약에 가려져 있었다. 직접 호출 테스트, 0점 사용자 테스트, 오류 메시지 확인, diff 단계 검증, 기간 밖 데이터, 변경 없는 재실행 테스트를 더해 모두 잡았다 |
 | 뒤집기에서 살아남았던 7곳 | `settleReferral` 의 완료 퀘스트 확인, 리더보드 `HAVING sum > 0`, 포인트 조정의 0·정수 검사, `quests:sync` 의 변경 없음 생략과 diff 단계 정의 검증, `ops:report` 추천 기간 필터 |
-| 남은 일 | 0006 Neon 적용(사용자 지시 시). 실제 Privy 가입·내보내기·signer 해제 확인(U-05). 설정 파일의 퀘스트 4종은 아직 `draft` 이고 공개 시 `quests:sync` 로 `active` 로 바꾼다(P6) |
+| 남은 일 | 실제 Privy 가입·내보내기·signer 해제 확인(U-05). 설정 파일의 퀘스트 4종은 아직 `draft` 이고 공개 시 `quests:sync` 로 `active` 로 바꾼다(P6) |
 
 ---
 
