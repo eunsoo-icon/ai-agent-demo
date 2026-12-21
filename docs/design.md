@@ -1881,7 +1881,7 @@ Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인
 
 | 항목 | 상태 |
 |---|---|
-| 데이터 모델 | 마이그레이션 `0005_quest_execution`: `settings`(키 CHECK), `webhook_events`, 감사 유형 `security.kill_switch_on`. Neon 운영 브랜치에는 아직 적용하지 않았다 |
+| 데이터 모델 | 마이그레이션 `0005_quest_execution`: `settings`(키 CHECK), `webhook_events`, 감사 유형 `security.kill_switch_on`. Neon 운영 브랜치에 적용 완료 (2026-12-21) |
 | 템플릿·receipt 검증 (§6.2, §6.5) | 완료. `src/server/chain/{contracts,templates}.ts`. 대납 경로는 EntryPoint v0.7 가 낸 우리 `userOpHash` 의 `UserOperationEvent` 에서 `success`·`sender == 지갑` 을 확인하고 가스는 `actualGasUsed × effectiveGasPrice`. 직접 실행 경로(Anvil)는 receipt `status`·`from`. 둘 다 허용 컨트랙트가 낸 대상 이벤트(`BadgeMinted.to`, `Swap.user`·`amountIn`)를 요구한다 |
 | 실행기 (§6.2, NFR-SEC-01) | 완료. `src/server/chain/executor.ts` 가 Privy 지갑 RPC 를 부르는 유일한 파일(`sendTransaction` 대납, 거래 조회, `GET /v1/transactions?reference_id=` 는 fetch). 오류 분류: 접수·reference 중복·정책 거부·시뮬레이션 실패·signer 거부·장애·기타. 레벨 2 용 `anvilExecutor.ts`. ESLint 규칙이 그 밖의 `src/` 에서 지갑 RPC 멤버 접근(괄호 접근 포함)과 `viem/accounts` import 를 막는다 (T-01-c) |
 | 상태 기계·멱등 (§6.3, §6.4) | 완료. `src/server/quests/reconcile.ts` (`submitAttempt`, `reconcileParticipation`). 리스·재전송 규칙은 §6.3 구현 메모. 모든 전이는 `status`·`attempt` 조건부 UPDATE 이고, 확정은 상태·원장·예약→지급·가스 누적·감사를 한 트랜잭션에서 한다 |
@@ -1895,7 +1895,7 @@ Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인
 | 테스트로 찾아 고친 것 | `requested` 가 조회·재전송으로 `submitted` 가 돼도 같은 호출에서 체인 확인을 하지 않던 문제. ESLint 규칙이 `w["signTransaction"]` 같은 괄호 접근을 놓치던 문제 |
 | 실연동 1회 | 완료 (2026-12-21). `pnpm live:execute` (`test/live/p4-execute.ts`): 서비스 코드 경로(`joinQuest` → PrivyExecutor → Base Sepolia RPC → receipt 검증 → 원장)로 P1 스파이크 지갑에서 `mock-swap` 대납 실행 1건이 POST 안의 대기에서 7초 만에 `confirmed`(tx `0x87b9b365…4d3562`). reference 조회가 같은 Privy 거래를 찾았고, 재요청은 같은 참여를 돌려주며 새로 보내지 않았다. 예약 0 → 지급 150, 원장 +150. DB 는 메모리 PGlite. T-02-a~c 재실행: `inspect` 의 다섯 검사(signer 연결, 정책이 정확히 우리 것, 정책 owner 가 관리 quorum, 이름, 원격 규칙 = `buildSignerPolicy()`) 모두 참. `deny` 는 허용된 요청 0건, 정책 거부 또는 컨트랙트 revert 로 모두 막혔다(`value > 0` 은 P1 과 같이 잔액 0 으로 실패, §5.3). `guard` 는 앱 시크릿만·signer 키로 정책 수정 401, owner 키만 성공 |
 | 가스 실측 | 대납 swap 1회 `actualGasUsed × effectiveGasPrice` = 370,856,700,000 wei (약 0.00000037 ETH). 사전 차단 추정치 기본값 `1e13` 은 약 27배 여유. 퀘스트 예산 0.01 ETH 는 이 가격대에서 약 27,000회 (Q-08 의 약 1,000회 기준에 충분). 가스 가격이 오르면 비례해 준다 |
-| 운영 메모 | 0005 를 Neon 에 적용해야 실행 API 가 동작한다. 운영 env 에 `CRON_SECRET`(32자 이상), 웹훅을 받으려면 `PRIVY_WEBHOOK_SECRET`. 실행 의존성은 처음 쓸 때 만들므로 컨트랙트 주소·signer 키가 없어도 다른 화면은 뜬다 |
+| 운영 메모 | 운영 env 에 `CRON_SECRET`(32자 이상), 웹훅을 받으려면 `PRIVY_WEBHOOK_SECRET`. 실행 의존성은 처음 쓸 때 만들므로 컨트랙트 주소·signer 키가 없어도 다른 화면은 뜬다 |
 
 ---
 
