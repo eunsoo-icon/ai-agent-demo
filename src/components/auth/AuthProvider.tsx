@@ -11,7 +11,7 @@ import {
   useWallets,
 } from '@privy-io/react-auth'
 import { useRouter } from 'next/navigation'
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { baseSepolia } from 'viem/chains'
 
 import type { AuthUiConfig } from './config'
@@ -93,12 +93,22 @@ function useSessionState() {
   return { router, busy, failed, run }
 }
 
+const noSubscribe = () => () => {}
+
+/** False in the server HTML and during hydration, true once the page is interactive. */
+function useHydrated(): boolean {
+  return useSyncExternalStore(noSubscribe, () => true, () => false)
+}
+
 function FakeAuth({ children }: { children: ReactNode }) {
   const { router, busy, failed, run } = useSessionState()
+  // Not ready until hydrated: a click on the server-rendered button would otherwise submit the
+  // form natively and reload the page with the default name (a flaky E2E sign-in as "tester").
+  const hydrated = useHydrated()
   const api = useMemo<AuthApi>(
     () => ({
       mode: 'fake',
-      ready: true,
+      ready: hydrated,
       busy,
       failed,
       signIn: (name) => void run(async () => `fake-login:${(name ?? '').trim().toLowerCase()}`),
@@ -111,7 +121,7 @@ function FakeAuth({ children }: { children: ReactNode }) {
       canExport: false,
       exportWallet: async () => {},
     }),
-    [busy, failed, run, router],
+    [hydrated, busy, failed, run, router],
   )
   return <AuthContext.Provider value={api}>{children}</AuthContext.Provider>
 }

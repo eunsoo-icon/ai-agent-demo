@@ -1,7 +1,5 @@
 'use client'
 
-import { useState } from 'react'
-
 import { useAuth } from './AuthProvider'
 
 export interface SignInLabels {
@@ -15,13 +13,15 @@ export interface SignInLabels {
 /** Google sign-in through Privy, or a named test user when AUTH_PROVIDER=fake. */
 export function SignIn({ labels }: { labels: SignInLabels }) {
   const auth = useAuth()
-  const [name, setName] = useState('tester')
   return (
     <form
       className="mt-4 flex flex-wrap items-end gap-3"
       onSubmit={(e) => {
         e.preventDefault()
-        auth.signIn(name)
+        // Read from the DOM: the input is uncontrolled, so a name typed before hydration is kept
+        // (a controlled input was reset to its default by hydration, and the E2E signed in as it).
+        const typed = new FormData(e.currentTarget).get('name')
+        auth.signIn(typeof typed === 'string' && typed ? typed : 'tester')
       }}
     >
       {auth.mode === 'fake' && (
@@ -29,8 +29,7 @@ export function SignIn({ labels }: { labels: SignInLabels }) {
           {labels.testUserName}
           <input
             name="name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
+            defaultValue="tester"
             pattern="[a-z0-9\-]{1,32}"
             required
             className="mt-1 rounded border border-zinc-300 px-2 py-1"

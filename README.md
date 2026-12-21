@@ -67,3 +67,14 @@ pnpm points:adjust --subject <uuid> --delta -10 --reason "duplicate reward"
 ```
 
 운영 설정(`settings` 테이블)은 SQL 로 바꾼다. 예: 전체 가스 예산 `INSERT INTO settings (key, value) VALUES ('global_gas_budget_wei', '"50000000000000000"') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();`, 긴급 중지 해제 `UPDATE settings SET value = 'false' WHERE key = 'execution_kill_switch';` (설계서 §9.2).
+
+## 배포와 가짜 에이전트 레벨 3 (설계서 §13.2, §15 P6)
+
+배포 순서는 [docs/deploy-checklist.md](docs/deploy-checklist.md) 를 따른다.
+
+```bash
+pnpm fake-agent:keys --client-id https://<account>.github.io/aq-fake-agent/agent.json
+                                     # 개인 키는 .env.fake-agent, 공개 파일은 test/fake-agent/.pages/
+pnpm fake-agent:live --origin https://<domain> --signed-out   # 발견 + 로그인 없는 호출
+pnpm fake-agent:live --origin https://<domain>                # + Google 로그인, 퀘스트 1개, 폐기
+```

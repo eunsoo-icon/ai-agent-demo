@@ -107,7 +107,8 @@ export class FakeAgent {
 
   private constructor(opts: FakeAgentOptions) {
     this.clientId = opts.clientId ?? 'https://fake-agent.test/agent.json'
-    this.jwksUri = new URL('/jwks.json', this.clientId).href
+    // Next to the metadata document, so a GitHub Pages project path (/aq-fake-agent/) works too.
+    this.jwksUri = new URL('jwks.json', this.clientId).href
     this.rootAlg = opts.rootAlg ?? 'ES256'
     this.clientName = opts.clientName ?? 'Fake Agent'
     this.redirectUris = opts.redirectUris ?? ['http://127.0.0.1/callback', new URL('/callback', this.clientId).href]

@@ -19,6 +19,8 @@
     "points:adjust": "tsx --conditions=react-server scripts/ops/points-adjust.ts",
     "spike:privy": "tsx test/live/spike/privy-spike.ts",
     "live:execute": "tsx --conditions=react-server test/live/p4-execute.ts",
+    "fake-agent:keys": "tsx test/fake-agent/keys.ts",
+    "fake-agent:live": "tsx test/fake-agent/live.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -55,5 +57,8 @@
     "typescript": "^5",
     "vitest": "^5.1.2"
   },
-  "packageManager": "pnpm@10.32.1"
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": "22.x"
+  }
 }

@@ -1841,7 +1841,33 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | 3 공개 실연동 | `https://<운영자 계정>.github.io/aq-fake-agent/agent.json` | GitHub Pages 에 `agent.json`, `jwks.json` 정적 게시 (jwks_uri 같은 도메인) | Google 로그인·동의 1회 (실제 Privy) |
 
 - 레벨 3 은 SC-01 직전에 공개 배포본을 상대로 실제 조회 경로(SSRF 검사, 캐시, Privy, Base Sepolia)를 모두 거친다.
-- **레벨 2 구성 (P3 구현)**: `pnpm test:e2e` (Playwright, `pnpm test` 와 분리). `test/e2e/server.ts` 가 PGlite 에 마이그레이션과 퀘스트를 넣고 `@electric-sql/pglite-socket` 으로 Postgres 와이어 프로토콜을 열고(이 머신에 Docker·Postgres 가 없어서), 가짜 에이전트 키와 메타데이터 파일을 만든 뒤, `AUTH_PROVIDER=fake`, `WALLET_PROVIDER=fake` 로 `next dev` 를 띄운다. 키는 실행마다 새로 만들고 Playwright 쪽은 `FakeAgent.restore()` 로 같은 에이전트가 된다. 소켓 서버는 쿼리를 직렬화하고 열린 트랜잭션은 그 연결의 쿼리만 받으므로 앱의 연결 풀(Next dev 는 페이지와 라우트 핸들러가 풀을 따로 가진다)을 그대로 쓴다. `pnpm fake-agent:keys` 와 고정 개인 JWK 는 레벨 3 (P6) 에서 만든다.
+- **레벨 2 구성 (P3 구현)**: `pnpm test:e2e` (Playwright, `pnpm test` 와 분리). `test/e2e/server.ts` 가 PGlite 에 마이그레이션과 퀘스트를 넣고 `@electric-sql/pglite-socket` 으로 Postgres 와이어 프로토콜을 열고(이 머신에 Docker·Postgres 가 없어서), 가짜 에이전트 키와 메타데이터 파일을 만든 뒤, `AUTH_PROVIDER=fake`, `WALLET_PROVIDER=fake` 로 `next dev` 를 띄운다. 키는 실행마다 새로 만들고 Playwright 쪽은 `FakeAgent.restore()` 로 같은 에이전트가 된다. 소켓 서버는 쿼리를 직렬화하고 열린 트랜잭션은 그 연결의 쿼리만 받으므로 앱의 연결 풀(Next dev 는 페이지와 라우트 핸들러가 풀을 따로 가진다)을 그대로 쓴다. `pnpm fake-agent:keys` 와 고정 개인 JWK 는 레벨 3 에서 만든다 (아래 레벨 3 구성).
+- **레벨 3 구성 (P6 준비, 2026-12-21 구현)**:
+  - **`pnpm fake-agent:keys --client-id https://<account>.github.io/aq-fake-agent/agent.json`**
+    - ES256 루트 키와 delegated 키를 만든다.
+    - 개인 JWK 는 `.env.fake-agent`(git 제외, 권한 0600)에만 쓰고 출력하지 않는다.
+    - 공개 파일 `agent.json`·`jwks.json`·`.nojekyll` 은 `test/fake-agent/.pages/`(git 제외)에 쓴다. 이 파일들을 GitHub Pages 에 올린다.
+    - 이미 있는 키는 덮어쓰지 않는다. 키를 다시 만들 때는 `--force`, 공개 파일만 다시 쓸 때는 `--public-only` 다.
+    - 설계 초안의 PS384 루트 키는 레벨 3 에 두지 않았다. 대체 알고리즘은 레벨 1 (`test/unit/poppy/session.test.ts`)에서 확인한다.
+  - **jwks 위치**: `jwks_uri` 는 `agent.json` 옆이다. 그래서 가짜 에이전트의 jwks 주소를 루트 고정 `/jwks.json` 에서 상대 경로로 바꿨다. 서버는 같은 호스트만 요구한다.
+  - **흐름은 `test/fake-agent/flow.ts` 한 곳에 있다.**
+    - `runSignedOut`:
+      - 발견 문서, 인가 서버 메타데이터, OpenAPI
+      - 로그인 없는 Session JWT 로 퀘스트 목록. 이때 서버가 게시된 메타데이터와 키를 실제로 가져온다.
+      - 게시하지 않은 키로 서명한 요청 → `400 invalid_session`
+    - `runSignedIn`:
+      - Direct Sign-In → `/me` → 퀘스트 1개 참여
+      - 202 면 `Location` 을 폴링해 `confirmed` 까지 기다린다 → 포인트 증가 확인
+      - refresh → refresh token 폐기 후 `401 invalid_token`
+      - 이미 `confirmed` 인 계정이면 참여를 건너뛴다.
+  - **`pnpm fake-agent:live --origin https://<domain> [--signed-out]`**
+    - 위 흐름을 공개 배포본에 실행한다.
+    - `127.0.0.1:{port}/callback` 에서 콜백을 받고, 거래를 보내기 전에 묻는다(`--yes` 로 생략).
+    - 로그인 없는 부분은 TEE 없이도 돌릴 수 있다.
+  - **검증**:
+    - 같은 흐름 코드를 레벨 2 에서 `test/e2e/live-runner.spec.ts` 로 돌린다.
+    - CLI 자체도 레벨 2 스택에 루프백 콜백까지 실제로 돌려 확인했다.
+    - 키 파일과 메타데이터는 `test/unit/fake-agent-level3.test.ts` 가 서버의 메타데이터 검사(`AgentKeyResolver`, `matchRedirectUri`)로 확인한다.
 - 개발 서버는 실제 시계를 쓰므로 레벨 2 의 퀘스트 시작일은 과거로 둔다.
 - **레벨 2 의 체인 (P4 구현)**: 러너가 Anvil 을 Base Sepolia 체인 ID(`--chain-id 84532`)로 띄우고 `forge build` 산출물을 viem 으로 배포한 뒤 `ANVIL_RPC_URL` 과 두 컨트랙트 주소를 `next dev` 에 넘긴다. `forge script --broadcast` 를 쓰지 않는 까닭은 체인 ID 가 84532 라서 커밋된 Base Sepolia 배포 기록(`contracts/broadcast/Deploy.s.sol/84532/`)을 덮어쓰기 때문이다. `AnvilExecutor` 는 가짜 지갑 주소를 impersonate 해 템플릿 거래를 직접 보낸다(대납·UserOperation 없음, `sponsored=false` 라서 receipt 검증은 직접 실행 경로). 배포 주소는 `test/e2e/.state/contracts.json` 에 남겨 스펙이 체인을 직접 읽는다.
 
@@ -2017,6 +2043,18 @@ Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인
 | 뒤집기에서 처음 살아남은 곳 | 7곳은 앞단 검사나 DB 제약에 가려져 있었다. 직접 호출 테스트, 0점 사용자 테스트, 오류 메시지 확인, diff 단계 검증, 기간 밖 데이터, 변경 없는 재실행 테스트를 더해 모두 잡았다 |
 | 뒤집기에서 살아남았던 7곳 | `settleReferral` 의 완료 퀘스트 확인, 리더보드 `HAVING sum > 0`, 포인트 조정의 0·정수 검사, `quests:sync` 의 변경 없음 생략과 diff 단계 정의 검증, `ops:report` 추천 기간 필터 |
 | 남은 일 | 실제 Privy 가입·내보내기·signer 해제 확인(U-05). 설정 파일의 퀘스트 4종은 아직 `draft` 이고 공개 시 `quests:sync` 로 `active` 로 바꾼다(P6) |
+
+**P6 준비 (2026-12-21, TEE 이전 대기 중)**
+
+TEE 이전 전에 할 수 있고 외부에 아무것도 공개하지 않는 준비만 했다. 배포, GitHub Pages 게시, 웹훅 등록은 P6 착수 때 한다.
+
+| 항목 | 상태 |
+|---|---|
+| 배포 체크리스트 | `docs/deploy-checklist.md`. 시작 조건 → 처음에 정할 것(도메인은 issuer 라서 처음부터 최종값) → Vercel env 표 → Privy 대시보드 → 배포와 첫 확인 → 웹훅 실수신 → TEE 이후(퀘스트 공개, 레벨 3 전체, 내보내기·signer 해제, SC-01, SC-04) → 지켜볼 것과 되돌리기 |
+| 배포 설정 | `vercel.json` `regions: ["sin1"]` (Neon `ap-southeast-1` 과 같은 지역), `package.json` `engines.node: 22.x` |
+| 가짜 에이전트 레벨 3 | §13.2 레벨 3 구성. `fake-agent:keys`, `fake-agent:live`, `test/fake-agent/flow.ts` |
+| 테스트 | 단위 12개 추가(vitest 430개). Playwright 2개 추가(`live-runner.spec.ts`, `signin-hydration.spec.ts`, 전체 8개). 흐름의 판정 6곳과 키·메타데이터 검사 12곳을 뒤집었다. 18곳 중 17곳은 테스트가 실패했다. 살아남은 1곳은 `.env.fake-agent` 의 JSON 따옴표다. Node 의 dotenv 파서는 따옴표가 없어도 같은 값을 읽으므로 동작 차이가 없다 |
+| 고친 간헐 실패 | 전체 E2E 3회 중 1회, 탈퇴 후 재가입 테스트가 기본 이름 `tester` 로 가입했다. 원인은 테스트 로그인 화면이었다(운영의 Google 로그인과는 무관). 두 가지가 겹쳤다. ① 가짜 모드의 버튼이 서버 HTML 에서부터 활성이라 hydration 전 클릭이 폼을 브라우저 기본 방식으로 제출했다. ② 이름 입력칸이 controlled 라 hydration 전에 입력한 값을 잃었다. 가짜 모드의 `ready` 를 hydration 이후로 바꾸고 입력칸을 uncontrolled 로 바꿨다. `signin-hydration.spec.ts` 가 JS 청크를 붙잡아 두는 방식으로 이 경쟁을 재현한다. 둘 중 하나만 되돌려도 이 테스트가 실패한다. 수정 후 전체 E2E 3회 연속 통과 |
 
 ---
 

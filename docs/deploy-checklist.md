@@ -1,0 +1,136 @@
+# P6 배포 체크리스트
+
+설계서 §15 P6 를 실행 순서대로 정리한 체크리스트다. 이 문서는 절차만 다룬다. 기준은 설계서다(환경변수 §12.4, 비밀값 교체 §12.5, 레벨 3 §13.2, 성공 기준 §13.4).
+
+- `<domain>`: 배포 호스트 (예: `agent-quest.vercel.app`)
+- `<account>`: 가짜 에이전트를 게시할 GitHub 계정
+
+비밀값은 이 문서·채팅·커밋 어디에도 적지 않는다. 사람이 대시보드나 터미널 프롬프트에 직접 넣는다.
+
+## 0. 시작 조건
+
+- [ ] Privy 앱의 지갑 실행 방식이 TEE 로 바뀌었다 (설계서 §5.5, U-05). 그전에도 1~4 단계는 할 수 있다. 다만 가입은 `wallet_not_ready` 로 막히므로 배포 사실을 알리지 않는다.
+- [ ] `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e` 가 통과한다.
+- [ ] `PUBLIC_ORIGIN=https://<domain> pnpm build` 가 로컬에서 성공한다.
+
+## 1. 처음에 정할 것
+
+| 항목 | 권장 | 이유 |
+|---|---|---|
+| 도메인 | 처음부터 최종 도메인을 쓴다. 따로 없으면 `<프로젝트>.vercel.app` | `PUBLIC_ORIGIN` 은 issuer 이자 회사 식별자다(§3.1). 바꾸면 에이전트가 받은 토큰, 연결, 저장해 둔 회사 식별자가 모두 맞지 않게 된다 |
+| 배포 방식 | Vercel CLI 로 로컬에서 배포 (`vercel deploy --prod`) | 지금 git 원격이 없다. GitHub 연결은 나중에 GitHub Actions 10분 cron(U-07 대안)이 필요해질 때 한다 |
+| Preview 배포 | 끈다. 또는 env 를 넣지 않는다 | Preview 용 DB·origin 이 없다 |
+| 로컬 개발 DB | 배포 후에는 Neon 개발 브랜치로 바꾼다 | 지금 `.env.local` 은 운영 브랜치를 가리킨다 |
+
+## 2. 저장소 설정 (완료)
+
+- [x] `vercel.json`: `regions: ["sin1"]`. Neon 이 `ap-southeast-1` 에 있어서 함수 지역을 싱가포르로 맞췄다. cron 은 `0 3 * * *` UTC 로, Hobby 의 하루 1회 한도 안이다.
+- [x] `package.json` `engines.node = "22.x"`. 로컬과 같은 Node 버전을 쓴다.
+- [x] 마이그레이션은 빌드에서 돌리지 않는다. 운영자 머신에서 `drizzle-kit migrate` 로 적용한다. 0000~0006 은 적용 완료다.
+
+## 3. Vercel 환경변수 (Production 에만)
+
+부팅 시 `src/server/config/env.ts` 가 전부 검사하고, 문제가 있으면 변수 이름만 나열하고 멈춘다. `NEXT_PUBLIC_*` 는 빌드할 때 코드에 박히므로 값을 바꾸면 다시 배포해야 한다.
+
+| 변수 | 값 | 비밀 |
+|---|---|---|
+| `PUBLIC_ORIGIN` | `https://<domain>` (끝에 `/` 없음) | |
+| `LOG_LEVEL` | `info` | |
+| `DATABASE_URL` | `.env.local` 의 값 (Neon pooled) | 예 |
+| `NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_ID` | `.env.local` 의 값 | |
+| `PRIVY_APP_SECRET` | `.env.local` 의 값 | 예 |
+| `PRIVY_SIGNER_ID`, `PRIVY_POLICY_ID` | `.env.local` 의 값 | |
+| `PRIVY_AUTHORIZATION_PRIVATE_KEY` | `.env.local` 의 값 | 예 |
+| `PRIVY_WEBHOOK_SECRET` | 6단계에서 Privy 가 발급하는 값 | 예 |
+| `CHAIN_ID` | `84532` | |
+| `RPC_URL` | `https://sepolia.base.org` 또는 키가 있는 RPC | 키가 있으면 예 |
+| `RPC_URL_FALLBACK` | 선택 | 키가 있으면 예 |
+| `BADGE_CONTRACT_ADDRESS`, `MOCK_DEX_CONTRACT_ADDRESS` | `.env.local` 의 값 (설계서 §15 P1) | |
+| `CRON_SECRET` | 새로 만든다: `openssl rand -base64 48` | 예 |
+| `IDENTITY_HMAC_KEYS` | **`.env.local` 과 같은 값.** 같은 DB 를 쓰므로 값이 다르면 탈퇴 확인(재가입 판정)이 어긋난다. 옛 버전은 지우지 않는다 (§4.5) | 예 |
+
+생략해도 되는 변수:
+- `ENTRYPOINT_ADDRESS`: 기본값 v0.7
+- `GAS_ESTIMATE_WEI`: 기본값 0.00001 ETH
+
+넣으면 부팅이 실패하거나 넣어서는 안 되는 변수:
+- 테스트 전용: `AUTH_PROVIDER`, `WALLET_PROVIDER`, `POPPY_TEST_CLIENT_OVERRIDES`, `ANVIL_RPC_URL`
+- 로컬 전용: `DEPLOYER_PRIVATE_KEY`, `POLICY_ADMIN_PRIVATE_KEY`, `FAKE_AGENT_PRIVATE_JWK`
+- 그 밖에 넣지 않는 것:
+  - `DATABASE_URL_UNPOOLED` (마이그레이션 전용)
+  - `NODE_EXTRA_CA_CERTS` (이 머신의 WARP 전용)
+  - 키 교체 중에만 쓰는 `*_NEXT`, `PRIVY_SIGNER_ROTATION_PUBLIC_KEY`
+
+값은 Vercel 대시보드 Settings → Environment Variables 에서 붙여 넣는다. 또는 `vercel env add <NAME> production` 을 실행하고 프롬프트에 입력한다.
+
+## 4. Privy 대시보드
+
+- [ ] 허용 도메인(Allowed origins)에 `https://<domain>` 을 추가한다. 없으면 웹 로그인이 막힌다.
+- [ ] Google 로그인이 켜져 있다.
+- [ ] (TEE 이후) 앱의 지갑 실행 방식이 TEE 다.
+
+## 5. 배포와 첫 확인 (TEE 와 무관)
+
+- [ ] `vercel deploy --prod`
+- [ ] 배포 로그와 함수 로그에 `Invalid environment` 가 없다.
+- [ ] `curl -s https://<domain>/.well-known/poppy.json`: 200 이고 `organization.domain` 이 `<domain>` 이다.
+- [ ] `https://<domain>/ko/login` 에 Google 로그인이 보이고 "테스트 사용자로 로그인" 버튼은 없다. 운영에서 가짜 모드가 거부되는지 확인하는 항목이다 (T-03-b).
+- [ ] cron 인증: 아래 두 요청의 결과가 각각 200, 401 이다. Vercel 프로젝트의 Cron Jobs 탭에도 등록돼 있다.
+  - `curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CRON_SECRET" https://<domain>/api/cron/reconcile`: 200
+  - 헤더 없이 같은 요청: 401
+- [ ] `pnpm quests:sync --dry-run` 으로 운영 DB 의 퀘스트 상태를 본다. 이 단계에서는 4종 모두 `draft` 로 둔다.
+
+### 가짜 에이전트 레벨 3, 로그인 없는 부분
+
+1. [ ] `pnpm fake-agent:keys --client-id https://<account>.github.io/aq-fake-agent/agent.json`
+   - 개인 키는 `.env.fake-agent` 에 저장된다(git 제외, 권한 0600). 공개 파일은 `test/fake-agent/.pages/` 에 생긴다.
+   - 키를 다시 만들 때는 `--force` 를 붙이고 공개 파일을 다시 게시한다. 공개 파일만 다시 쓸 때는 `--public-only` 다.
+2. [ ] GitHub 에 공개 저장소 `aq-fake-agent` 를 만든다. `.pages/` 의 `agent.json`, `jwks.json`, `.nojekyll` 을 루트에 올리고 Pages 를 켠다.
+3. [ ] `curl -s https://<account>.github.io/aq-fake-agent/agent.json` 과 같은 경로의 `jwks.json` 이 둘 다 200 이다.
+4. [ ] `pnpm fake-agent:live --origin https://<domain> --signed-out` 를 실행한다. 이 머신에서는 `NODE_EXTRA_CA_CERTS` 를 먼저 설정한다.
+   - 이 실행은 다음을 확인한다:
+     - 발견 문서와 인가 서버 메타데이터
+     - OpenAPI
+     - 로그인 없이 Session JWT 로 퀘스트 목록 조회. 이때 서버가 GitHub Pages 에서 메타데이터와 키를 실제로 가져온다(SSRF 검사, 캐시).
+     - 게시하지 않은 키로 서명한 요청이 `400 invalid_session` 으로 거부되는지
+   - 퀘스트가 모두 `draft` 라 목록이 0개여도 통과다.
+
+## 6. Privy 웹훅 실수신 (U-07)
+
+1. [ ] Privy 대시보드 Webhooks 에 URL `https://<domain>/api/webhooks/privy` 를 등록한다. 받을 이벤트는 `transaction.confirmed`, `transaction.failed`, `transaction.execution_reverted` 다.
+2. [ ] 발급된 서명 비밀값을 Vercel `PRIVY_WEBHOOK_SECRET` 에 넣고 다시 배포한다.
+3. [ ] 신호 확인: 스파이크 지갑으로 대납 거래를 보낸다(`pnpm spike:privy allow`, 허용 케이스 3건). **Base Sepolia 거래가 실제로 나가므로 실행 전에 확인을 받는다.**
+4. [ ] Privy 대시보드의 전송 기록이 200 이면 통과다. 서명 검증에 실패하면 401 과 함께 함수 로그에 `webhook rejected` 가 남는다. 이 거래는 참여와 연결돼 있지 않아 본문이 `ignored` 로 끝나는 것이 정상이다. 참여와 연결된 수신은 7단계의 레벨 3 실행에서 함께 확인한다 (`webhook_events` 행).
+
+## 7. TEE 이후
+
+1. [ ] 퀘스트 공개
+   - `config/quests.ts` 에서 공개할 퀘스트를 `active` 로 바꾸고 시작일을 정한다.
+   - `pnpm quests:sync --dry-run` 으로 확인한 뒤 `pnpm quests:sync`.
+   - 변경 내용은 커밋한다.
+2. [ ] 레벨 3 전체: `pnpm fake-agent:live --origin https://<domain>`
+   - 브라우저에서 Google 로그인과 동의를 한 번 한다.
+   - 퀘스트 참여 전에 거래 확인 질문이 나온다.
+   - 진행 순서: `mint-badge` 대납 실행 → `confirmed` → 포인트 확인 → refresh → 폐기 후 `invalid_token`.
+   - 결과(걸린 시간, tx 링크)를 설계서 §15 P6 진행 상황에 적는다. 이것이 SC-02 레벨 3 이다.
+   - 같은 Google 계정으로 다시 돌리면 참여는 건너뛴다(`already_confirmed`). 다른 퀘스트는 `--quest <id>` 로 고른다.
+3. [ ] P5 에서 미룬 실제 확인. 결과는 설계서 §5.5 와 U-05 에 적는다.
+   - 웹에서 지갑 내보내기
+   - 탈퇴할 때 signer 해제
+4. [ ] SC-01: 피클 또는 Muse 에게 "agent-quest 가입해서 퀘스트 해줘" 를 한 줄로 지시한다. 다음을 기록한다(§13.4).
+   - 에이전트가 온 경로: Poppy API 인가 브라우저 조작인가 (U-13, A-01)
+   - 사람이 개입한 횟수
+   - 걸린 시간
+   - 결과: 가입 → 퀘스트 1개 `confirmed` → 포인트
+5. [ ] SC-04: 추천 프롬프트를 한 명 이상에게 공유하고, 그 사람이 가입했는지 확인한다(`pnpm ops:report`).
+
+## 8. 지켜볼 것과 되돌리기
+
+- **DB 연결**: 앱은 함수 인스턴스마다 `pg` Pool(최대 3)을 연다. Neon 대시보드에서 연결 수가 늘어나기만 하면, 멈춘 인스턴스가 연결을 붙잡고 있는 것이다. 그때 Vercel 의 풀 정리 방법을 적용한다.
+- **긴급 중지**: 아래 SQL 로 모든 온체인 실행을 멈춘다(§12.3). 해제는 같은 키를 `false` 로 바꾼다.
+  ```sql
+  INSERT INTO settings (key, value) VALUES ('execution_kill_switch', 'true')
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
+  ```
+- **배포 되돌리기**: Vercel 의 Instant Rollback 으로 이전 배포로 돌린다. 이미 적용한 DB 마이그레이션은 되돌리지 않는다.
+- **비밀값 노출이 의심될 때**: 설계서 §12.5 의 순서를 따른다.
