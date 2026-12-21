@@ -126,12 +126,15 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 
 ### 첫 릴리스와 확인 (여기서부터 공개된다)
 
-8. [ ] 첫 릴리스: `main` 이 push 된 상태에서 `git tag -a v0.6.0 -m "..." && git push origin v0.6.0`.
-9. [ ] Actions 의 `release` 실행이 성공한다. Step summary 에 배포 URL 과 `poppy.json ok` 가 있다.
-10. [ ] Vercel 의 빌드 로그와 함수 로그에 `Invalid environment` 가 없다.
-11. [ ] Settings → Domains 의 운영 도메인이 `<domain>`(= `PUBLIC_ORIGIN` 의 호스트)과 같다. 다르면 `PUBLIC_ORIGIN` 과 `PRODUCTION_ORIGIN` 을 실제 도메인으로 고치고 Redeploy 한다. 첫 배포는 알리지 않았고 연결된 에이전트도 없으므로 이 시점의 변경은 문제없다.
-- [ ] `curl -s https://<domain>/.well-known/poppy.json`: 200 이고 `organization.domain` 이 `<domain>` 이다.
-- [ ] `https://<domain>/ko/login` 에 Google 로그인이 보이고 "테스트 사용자로 로그인" 버튼은 없다. 운영에서 가짜 모드가 거부되는지 확인하는 항목이다 (T-03-b).
+8. [x] 첫 릴리스: `main` 이 push 된 상태에서 `git tag -a v0.1.0 -m "..." && git push origin v0.1.0` (2026-12-21, `c2331bf`, TEE 이전 전이라 퀘스트는 모두 `draft`).
+9. [x] Actions 의 `release` 실행이 성공한다. Step summary 에 배포 URL 과 `poppy.json ok` 가 있다.
+   - 스모크 체크는 DB 를 쓰지 않는 `poppy.json` 만 본다. DB 연결은 아래 `/api/v1/quests` 200 으로 따로 확인한다.
+10. [x] Vercel 의 빌드 로그와 함수 로그에 `Invalid environment` 가 없다. 함수 로그에 DB 오류도 없다.
+   - 첫 배포에서 모든 DB 쿼리가 `getaddrinfo ENOTFOUND base` 로 실패했다. `DATABASE_URL` 을 `.env.local` 의 큰따옴표째 Value 칸에 넣었기 때문이다. Vercel 은 Value 칸의 글자를 그대로 저장하므로 따옴표 없이 `postgresql://` 부터 넣는다. 값을 고치고 Redeploy 해서 해결했다.
+   - 남은 경고: `pg` 의 `sslmode=require` 경고. 지금은 `verify-full` 로 동작하므로 문제없다. 경고를 없애려면 주소의 `sslmode` 를 `verify-full` 로 바꾼다.
+11. [x] Settings → Domains 의 운영 도메인이 `<domain>`(= `PUBLIC_ORIGIN` 의 호스트)과 같다. 다르면 `PUBLIC_ORIGIN` 과 `PRODUCTION_ORIGIN` 을 실제 도메인으로 고치고 Redeploy 한다. 첫 배포는 알리지 않았고 연결된 에이전트도 없으므로 이 시점의 변경은 문제없다.
+- [x] `curl -s https://<domain>/.well-known/poppy.json`: 200 이고 `organization.domain` 이 `<domain>` 이다.
+- [x] `https://<domain>/ko/login` 에 Google 로그인이 보이고 "테스트 사용자로 로그인" 버튼은 없다. 운영에서 가짜 모드가 거부되는지 확인하는 항목이다 (T-03-b).
 - [ ] cron 인증: 아래 두 요청의 결과가 각각 200, 401 이다. Vercel 프로젝트의 Cron Jobs 탭에도 등록돼 있다.
   - `curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CRON_SECRET" https://<domain>/api/cron/reconcile`: 200
   - 헤더 없이 같은 요청: 401
