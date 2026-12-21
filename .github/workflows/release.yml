@@ -1,0 +1,73 @@
+# Production deploy on a release tag (docs/deploy-checklist.md). Vercel's own Git deployments are
+# off (vercel.json git.deploymentEnabled: false); this is the only way code reaches production.
+#
+#   git tag -a v0.6.0 -m "..." && git push origin v0.6.0
+#
+# The tag must point at a commit on main. The build runs on Vercel with the env stored there, so
+# no app secret passes through GitHub. Needs these in the `production` environment (or the repo):
+# secrets VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID; optional variable PRODUCTION_ORIGIN for the
+# smoke check (e.g. https://agent-quest.vercel.app).
+
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Tag is on main
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::${GITHUB_REF_NAME} points at a commit that is not on main"
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - name: Self-check
+        run: pnpm typecheck && pnpm lint && pnpm test
+
+      - name: Deploy to Vercel production
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          for v in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!v}" ]; then echo "::error::$v is not set"; exit 1; fi
+          done
+          url=$(pnpm dlx vercel@69.6.1 deploy --prod --yes --token "$VERCEL_TOKEN" \
+            --meta githubTag="$GITHUB_REF_NAME" --meta githubCommitSha="$GITHUB_SHA")
+          echo "deployed $GITHUB_REF_NAME ($GITHUB_SHA): $url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke check
+        if: vars.PRODUCTION_ORIGIN != ''
+        env:
+          ORIGIN: ${{ vars.PRODUCTION_ORIGIN }}
+        run: |
+          host="${ORIGIN#https://}"
+          doc=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$ORIGIN/.well-known/poppy.json")
+          echo "$doc" | grep -q "\"domain\":\"$host\"" || { echo "::error::poppy.json does not name $host"; exit 1; }
+          echo "poppy.json ok at $ORIGIN" | tee -a "$GITHUB_STEP_SUMMARY"

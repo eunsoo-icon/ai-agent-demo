@@ -70,7 +70,11 @@ pnpm points:adjust --subject <uuid> --delta -10 --reason "duplicate reward"
 
 ## 배포와 가짜 에이전트 레벨 3 (설계서 §13.2, §15 P6)
 
-배포 순서는 [docs/deploy-checklist.md](docs/deploy-checklist.md) 를 따른다.
+배포 순서는 [docs/deploy-checklist.md](docs/deploy-checklist.md) 를 따른다. 운영 배포는 `main` 위 커밋에 `v*` 태그를 push 할 때만 일어난다. GitHub Actions 가 셀프체크 후 Vercel 에 배포한다. 새 마이그레이션은 운영 DB 에 먼저 적용하고 태그를 push 한다.
+
+```bash
+git tag -a v0.6.0 -m "..." && git push origin v0.6.0
+```
 
 ```bash
 pnpm fake-agent:keys --client-id https://<account>.github.io/aq-fake-agent/agent.json

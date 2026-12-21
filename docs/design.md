@@ -2051,7 +2051,7 @@ TEE 이전 전에 할 수 있고 외부에 아무것도 공개하지 않는 준�
 | 항목 | 상태 |
 |---|---|
 | 배포 체크리스트 | `docs/deploy-checklist.md`. 시작 조건 → 처음에 정할 것(도메인은 issuer 라서 처음부터 최종값) → Vercel env 표 → Privy 대시보드 → 배포와 첫 확인 → 웹훅 실수신 → TEE 이후(퀘스트 공개, 레벨 3 전체, 내보내기·signer 해제, SC-01, SC-04) → 지켜볼 것과 되돌리기 |
-| 배포 설정 | `vercel.json` `regions: ["sin1"]` (Neon `ap-southeast-1` 과 같은 지역), `package.json` `engines.node: 22.x` |
+| 배포 설정 | 태그 릴리스로만 운영 배포한다. `v*` 태그 push → `.github/workflows/release.yml` 순서: 태그가 `main` 위인지 확인 → 셀프체크 → `vercel deploy --prod`(빌드는 Vercel, 앱 비밀값은 GitHub 를 거치지 않음) → `poppy.json` 스모크. Vercel Git 연동은 하지 않고 `vercel.json` `git.deploymentEnabled: false` 로도 막는다. `regions: ["sin1"]`(Neon `ap-southeast-1` 과 같은 지역), `engines.node: 22.x`. `typecheck` 가 `next typegen` 을 먼저 돌린다(깨끗한 checkout 에서 라우트 타입이 없어 실패했음). 새 마이그레이션은 운영 DB 에 먼저 적용하고 태그를 push 한다 |
 | 가짜 에이전트 레벨 3 | §13.2 레벨 3 구성. `fake-agent:keys`, `fake-agent:live`, `test/fake-agent/flow.ts` |
 | 테스트 | 단위 12개 추가(vitest 430개). Playwright 2개 추가(`live-runner.spec.ts`, `signin-hydration.spec.ts`, 전체 8개). 흐름의 판정 6곳과 키·메타데이터 검사 12곳을 뒤집었다. 18곳 중 17곳은 테스트가 실패했다. 살아남은 1곳은 `.env.fake-agent` 의 JSON 따옴표다. Node 의 dotenv 파서는 따옴표가 없어도 같은 값을 읽으므로 동작 차이가 없다 |
 | 고친 간헐 실패 | 전체 E2E 3회 중 1회, 탈퇴 후 재가입 테스트가 기본 이름 `tester` 로 가입했다. 원인은 테스트 로그인 화면이었다(운영의 Google 로그인과는 무관). 두 가지가 겹쳤다. ① 가짜 모드의 버튼이 서버 HTML 에서부터 활성이라 hydration 전 클릭이 폼을 브라우저 기본 방식으로 제출했다. ② 이름 입력칸이 controlled 라 hydration 전에 입력한 값을 잃었다. 가짜 모드의 `ready` 를 hydration 이후로 바꾸고 입력칸을 uncontrolled 로 바꿨다. `signin-hydration.spec.ts` 가 JS 청크를 붙잡아 두는 방식으로 이 경쟁을 재현한다. 둘 중 하나만 되돌려도 이 테스트가 실패한다. 수정 후 전체 E2E 3회 연속 통과 |

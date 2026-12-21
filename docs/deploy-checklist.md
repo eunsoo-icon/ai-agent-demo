@@ -3,6 +3,7 @@
 설계서 §15 P6 를 실행 순서대로 정리한 체크리스트다. 이 문서는 절차만 다룬다. 기준은 설계서다(환경변수 §12.4, 비밀값 교체 §12.5, 레벨 3 §13.2, 성공 기준 §13.4).
 
 - `<domain>`: 배포 호스트 (예: `agent-quest.vercel.app`)
+- 저장소: GitHub `eunsoo-icon/ai-agent-demo` (비공개). **`v*` 태그를 push 하면 운영에 배포된다** (`.github/workflows/release.yml`). `main` push 만으로는 배포되지 않는다.
 - `<account>`: 가짜 에이전트를 게시할 GitHub 계정
 
 비밀값은 이 문서·채팅·커밋 어디에도 적지 않는다. 사람이 대시보드나 터미널 프롬프트에 직접 넣는다.
@@ -18,15 +19,41 @@
 | 항목 | 권장 | 이유 |
 |---|---|---|
 | 도메인 | 처음부터 최종 도메인을 쓴다. 따로 없으면 `<프로젝트>.vercel.app` | `PUBLIC_ORIGIN` 은 issuer 이자 회사 식별자다(§3.1). 바꾸면 에이전트가 받은 토큰, 연결, 저장해 둔 회사 식별자가 모두 맞지 않게 된다 |
-| 배포 방식 | Vercel CLI 로 로컬에서 배포 (`vercel deploy --prod`) | 지금 git 원격이 없다. GitHub 연결은 나중에 GitHub Actions 10분 cron(U-07 대안)이 필요해질 때 한다 |
-| Preview 배포 | 끈다. 또는 env 를 넣지 않는다 | Preview 용 DB·origin 이 없다 |
+| 배포 방식 | 태그 릴리스. `main` 의 커밋에 `v*` 태그를 달아 push 하면 GitHub Actions 가 셀프체크 후 Vercel CLI 로 운영 배포 | 태그가 가리키는 커밋이 정확히 배포되고, 릴리스와 배포 이력이 GitHub 에 남는다. 빌드는 Vercel 에서 하므로 앱 비밀값은 GitHub 를 거치지 않는다 |
+| Vercel Git 연동 | 하지 않는다 | 연동하면 push 마다 배포가 생긴다. `vercel.json` 의 `git.deploymentEnabled: false` 로도 막아 두었다 |
+| Vercel 프로젝트 이름 | `<domain>` 에 맞춘다 (`<프로젝트>.vercel.app`) | 도메인을 따로 두지 않으면 프로젝트 이름이 곧 `PUBLIC_ORIGIN` 이다 |
+| Preview 배포 | 만들지 않는다 | Preview 용 DB·origin·env 가 없다. 워크플로는 `--prod` 만 쓴다 |
 | 로컬 개발 DB | 배포 후에는 Neon 개발 브랜치로 바꾼다 | 지금 `.env.local` 은 운영 브랜치를 가리킨다 |
 
 ## 2. 저장소 설정 (완료)
 
 - [x] `vercel.json`: `regions: ["sin1"]`. Neon 이 `ap-southeast-1` 에 있어서 함수 지역을 싱가포르로 맞췄다. cron 은 `0 3 * * *` UTC 로, Hobby 의 하루 1회 한도 안이다.
 - [x] `package.json` `engines.node = "22.x"`. 로컬과 같은 Node 버전을 쓴다.
+- [x] `vercel.json` `git.deploymentEnabled: false`: Vercel 의 Git 자동 배포를 끈다. 배포는 태그 워크플로로만 한다.
+- [x] `.github/workflows/release.yml`: 순서는 다음과 같다.
+  1. `v*` 태그 push 에 반응한다.
+  2. 태그가 `main` 위의 커밋인지 확인한다.
+  3. 셀프체크(`pnpm typecheck && pnpm lint && pnpm test`)를 돌린다.
+  4. `vercel deploy --prod` 로 Vercel 에서 빌드·배포한다.
+  5. `PRODUCTION_ORIGIN` 변수가 있으면 `poppy.json` 을 확인한다.
+  - 운영 배포는 한 번에 하나만 돈다(concurrency). Actions 와 CLI 버전은 고정했다.
+- [x] `pnpm typecheck` 가 `next typegen` 을 먼저 돌린다. 깨끗한 checkout 에서는 라우트 타입(`PageProps`, `RouteContext`)이 없어 실패하던 것을 고쳤다.
 - [x] 마이그레이션은 빌드에서 돌리지 않는다. 운영자 머신에서 `drizzle-kit migrate` 로 적용한다. 0000~0006 은 적용 완료다.
+
+### 릴리스 규칙 (계속 지킨다)
+
+`main` push 는 배포가 아니다. 태그 push 가 배포다.
+
+```bash
+git tag -a v0.6.0 -m "P6: 첫 공개 배포"
+git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배포
+```
+
+1. 태그는 `main` 에 push 된 커밋에 단다. `main` 에 없는 커밋이면 워크플로가 거부한다.
+2. 태그를 달기 전에 로컬에서 `pnpm test:e2e` 를 통과한다(화면·인증을 바꿨을 때). CI 는 Anvil·브라우저가 필요한 E2E 를 돌리지 않는다.
+3. **새 마이그레이션이 든 릴리스는 운영 DB 에 먼저 적용하고 태그를 push 한다.** 반대로 하면 새 코드가 아직 없는 컬럼·테이블을 읽는다. 그래서 마이그레이션은 이전 코드와 함께 돌아도 문제없게(추가만) 만든다.
+4. 버전은 `v<major>.<minor>.<patch>` 로 매긴다. 같은 태그를 다시 쓰지 않는다. 고친 배포는 다음 패치 버전으로 낸다.
+5. GitHub Release 는 push 한 태그로 만든다(릴리스 노트용). 배포를 일으키는 것은 태그 push 다.
 
 ## 3. Vercel 환경변수 (Production 에만)
 
@@ -61,7 +88,7 @@
   - `NODE_EXTRA_CA_CERTS` (이 머신의 WARP 전용)
   - 키 교체 중에만 쓰는 `*_NEXT`, `PRIVY_SIGNER_ROTATION_PUBLIC_KEY`
 
-값은 Vercel 대시보드 Settings → Environment Variables 에서 붙여 넣는다. 또는 `vercel env add <NAME> production` 을 실행하고 프롬프트에 입력한다.
+값은 Vercel 프로젝트의 Settings → Environment Variables 에서 넣는다. 환경은 **Production 만** 고른다. env 를 바꾼 뒤에는 Deployments 에서 최신 운영 배포를 Redeploy 해야 반영된다. 이때 같은 커밋이 다시 빌드된다.
 
 ## 4. Privy 대시보드
 
@@ -71,8 +98,21 @@
 
 ## 5. 배포와 첫 확인 (TEE 와 무관)
 
-- [ ] `vercel deploy --prod`
-- [ ] 배포 로그와 함수 로그에 `Invalid environment` 가 없다.
+1. [ ] Vercel 에서 Git 저장소 연결 없이 빈 프로젝트를 만든다. 둘 중 한 방법을 쓴다.
+   - 대시보드: Add New → Project
+   - 로컬: 저장소 루트에서 `vercel link` 를 실행해 새 프로젝트를 만든다. `.vercel/` 은 git 에서 제외돼 있다.
+   - 프로젝트 이름은 1단계에서 정한 값이다. Framework 는 Next.js 로 둔다.
+2. [ ] 3단계의 환경변수를 Production 에 넣는다.
+3. [ ] GitHub 저장소 Settings → Environments 에서 `production` 환경을 만들고 다음을 넣는다.
+   - Secrets
+     - `VERCEL_TOKEN`: Vercel Account Settings → Tokens 에서 만든다. 범위는 이 프로젝트의 팀(개인 계정)으로, 만료일은 정해 둔다.
+     - `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`: 프로젝트 Settings → General, 또는 `vercel link` 후 `.vercel/project.json`.
+   - Variables
+     - `PRODUCTION_ORIGIN`: `https://<domain>` (스모크 체크용)
+   - 원하면 Required reviewers 를 켠다. 그러면 태그를 push 해도 승인해야 배포된다.
+4. [ ] 첫 릴리스: `main` 이 push 된 상태에서 `git tag -a v0.6.0 -m "..." && git push origin v0.6.0`.
+5. [ ] Actions 의 `release` 실행이 성공한다. Step summary 에 배포 URL 과 `poppy.json ok` 가 있다.
+6. [ ] Vercel 의 빌드 로그와 함수 로그에 `Invalid environment` 가 없다.
 - [ ] `curl -s https://<domain>/.well-known/poppy.json`: 200 이고 `organization.domain` 이 `<domain>` 이다.
 - [ ] `https://<domain>/ko/login` 에 Google 로그인이 보이고 "테스트 사용자로 로그인" 버튼은 없다. 운영에서 가짜 모드가 거부되는지 확인하는 항목이다 (T-03-b).
 - [ ] cron 인증: 아래 두 요청의 결과가 각각 200, 401 이다. Vercel 프로젝트의 Cron Jobs 탭에도 등록돼 있다.
@@ -98,16 +138,17 @@
 ## 6. Privy 웹훅 실수신 (U-07)
 
 1. [ ] Privy 대시보드 Webhooks 에 URL `https://<domain>/api/webhooks/privy` 를 등록한다. 받을 이벤트는 `transaction.confirmed`, `transaction.failed`, `transaction.execution_reverted` 다.
-2. [ ] 발급된 서명 비밀값을 Vercel `PRIVY_WEBHOOK_SECRET` 에 넣고 다시 배포한다.
+2. [ ] 발급된 서명 비밀값을 Vercel `PRIVY_WEBHOOK_SECRET` 에 넣고 최신 운영 배포를 Redeploy 한다.
 3. [ ] 신호 확인: 스파이크 지갑으로 대납 거래를 보낸다(`pnpm spike:privy allow`, 허용 케이스 3건). **Base Sepolia 거래가 실제로 나가므로 실행 전에 확인을 받는다.**
 4. [ ] Privy 대시보드의 전송 기록이 200 이면 통과다. 서명 검증에 실패하면 401 과 함께 함수 로그에 `webhook rejected` 가 남는다. 이 거래는 참여와 연결돼 있지 않아 본문이 `ignored` 로 끝나는 것이 정상이다. 참여와 연결된 수신은 7단계의 레벨 3 실행에서 함께 확인한다 (`webhook_events` 행).
+5. [ ] (실수신이 안 될 때만) GitHub Actions 로 10분마다 `/api/cron/reconcile` 을 부르는 워크플로를 추가한다(U-07 대안). `CRON_SECRET` 은 `production` 환경 Secrets 에 넣는다.
 
 ## 7. TEE 이후
 
 1. [ ] 퀘스트 공개
    - `config/quests.ts` 에서 공개할 퀘스트를 `active` 로 바꾸고 시작일을 정한다.
    - `pnpm quests:sync --dry-run` 으로 확인한 뒤 `pnpm quests:sync`.
-   - 변경 내용은 커밋한다.
+   - 변경 내용은 커밋하고 push 한다. 퀘스트 상태는 DB 기준이라 릴리스 없이도 바로 반영된다. 설정 파일은 다음 릴리스에 함께 나간다.
 2. [ ] 레벨 3 전체: `pnpm fake-agent:live --origin https://<domain>`
    - 브라우저에서 Google 로그인과 동의를 한 번 한다.
    - 퀘스트 참여 전에 거래 확인 질문이 나온다.
@@ -132,5 +173,6 @@
   INSERT INTO settings (key, value) VALUES ('execution_kill_switch', 'true')
   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
   ```
-- **배포 되돌리기**: Vercel 의 Instant Rollback 으로 이전 배포로 돌린다. 이미 적용한 DB 마이그레이션은 되돌리지 않는다.
+- **배포 되돌리기**: 급하면 Vercel 의 Instant Rollback 으로 이전 배포로 돌린다. 롤백한 동안에는 새 운영 배포가 자동으로 승격되지 않는다. 그래서 고친 릴리스를 낸 뒤 대시보드에서 그 배포를 승격한다. 급하지 않으면 `git revert` 를 `main` 에 push 하고 다음 패치 태그를 단다. 이미 적용한 DB 마이그레이션은 되돌리지 않는다.
+- **토큰 관리**: `VERCEL_TOKEN` 은 만료 전에 새로 만들어 GitHub Secret 을 바꾼다. 노출이 의심되면 Vercel 에서 바로 지운다. 지워도 이미 배포된 서비스에는 영향이 없다.
 - **비밀값 노출이 의심될 때**: 설계서 §12.5 의 순서를 따른다.
