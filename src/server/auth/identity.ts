@@ -23,6 +23,11 @@ export interface IdentityProvider {
   verifyLoginToken(token: string): Promise<Identity>
   /** Current identity of a known user, read from the provider at sign-up time. */
   getIdentity(privyUserId: string): Promise<Identity>
+  /**
+   * Deletes the provider's user after withdrawal (design §4.4, Q-01). Resolves when the user is gone,
+   * including when it was already gone; throws when the provider could not be reached.
+   */
+  deleteUser(privyUserId: string): Promise<void>
 }
 
 const log = createLogger('auth')
@@ -66,6 +71,15 @@ export class PrivyIdentityProvider implements IdentityProvider {
     }
     return identityFromPrivyUser(user)
   }
+
+  async deleteUser(privyUserId: string): Promise<void> {
+    try {
+      await this.privy.users().delete(privyUserId)
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) return
+      throw e
+    }
+  }
 }
 
 export const FAKE_LOGIN_PREFIX = 'fake-login:'
@@ -94,5 +108,14 @@ export class FakeIdentityProvider implements IdentityProvider {
     const m = /^did:privy:fake-([a-z0-9-]{1,32})$/.exec(privyUserId)
     if (!m) rejected('unknown test user')
     return FakeIdentityProvider.identityFor(m[1])
+  }
+
+  /** Deleted test users, and a switch to make deletion fail (the cleanup queue retries it). */
+  readonly deleted: string[] = []
+  failDeletes = false
+
+  async deleteUser(privyUserId: string): Promise<void> {
+    if (this.failDeletes) throw new Error('fake provider unavailable')
+    this.deleted.push(privyUserId)
   }
 }

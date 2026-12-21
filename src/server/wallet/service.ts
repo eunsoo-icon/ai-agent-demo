@@ -88,10 +88,22 @@ export class PrivyWalletService implements WalletService {
  * a name containing `nosigner` has no signer, `badpolicy` has a signer with another policy.
  */
 export class FakeWalletService implements WalletService {
+  /** Users whose signer was removed in the browser (the fake of `removeSigners`, design §4.4). */
+  private readonly removed = new Set<string>()
+
+  removeSigner(privyUserId: string): void {
+    this.removed.add(privyUserId)
+  }
+
+  /** The fake of the browser's `addSigners` at sign-up (design §5.4), e.g. when rejoining. */
+  addSigner(privyUserId: string): void {
+    this.removed.delete(privyUserId)
+  }
+
   async findUserWallet(privyUserId: string): Promise<UserWallet | null> {
     if (privyUserId.includes('nowallet')) return null
     const hex = createHash('sha256').update(`wallet:${privyUserId}`).digest('hex')
-    const signerState: SignerState = privyUserId.includes('nosigner')
+    const signerState: SignerState = privyUserId.includes('nosigner') || this.removed.has(privyUserId)
       ? 'missing'
       : privyUserId.includes('badpolicy')
         ? 'policy_mismatch'

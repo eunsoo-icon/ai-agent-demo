@@ -22,6 +22,6 @@ export function errorLabels(dict: Dictionary): ErrorLabels {
 }
 
 /** `{name}` in a dictionary string. */
-export function fill(template: string, name: string): string {
-  return template.replaceAll('{name}', name)
+export function fill(template: string, name: string, placeholder = '{name}'): string {
+  return template.replaceAll(placeholder, name)
 }

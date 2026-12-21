@@ -11,7 +11,7 @@ import { isLocale, type Locale } from '@/i18n/locales'
 import { appDeps } from '@/server/context'
 import { consentView, getConsentRequest } from '@/server/oauth/consent'
 import { SCOPE_HINTS } from '@/server/oauth/scopes'
-import { authUiConfig, currentWebSession, sessionAccount, signedInEmail } from '@/server/web/session'
+import { authUiConfig, currentWebSession, referralFromCookie, sessionAccount, signedInEmail } from '@/server/web/session'
 
 import { approveConsentAction, declineConsentAction } from './actions'
 
@@ -54,6 +54,8 @@ async function Consent({
   const view = await consentView(deps.db, req, account?.id ?? null)
   const name = view.clientName ?? dict.consent.unnamedAgent
   const email = session ? await signedInEmail(session) : null
+  // First sign-up only: the agent's referral_code, else the referral link cookie (design §7.2).
+  const referralDefault = account ? null : (view.referralCode ?? (await referralFromCookie()) ?? '')
 
   return (
     <AuthProvider config={authUiConfig()}>
@@ -126,6 +128,19 @@ async function Consent({
                 </label>
               ))}
             </fieldset>
+            {referralDefault !== null && (
+              <label className="flex flex-col gap-1 text-sm">
+                {dict.consent.referralLabel}
+                <input
+                  name="referral_code"
+                  defaultValue={referralDefault}
+                  autoComplete="off"
+                  maxLength={16}
+                  className="w-48 rounded border border-zinc-400 px-2 py-1 font-mono uppercase"
+                />
+                <span className="text-xs text-zinc-500">{dict.consent.referralHelp}</span>
+              </label>
+            )}
           </DelegatedForm>
         </>
       )}

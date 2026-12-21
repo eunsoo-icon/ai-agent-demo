@@ -1,11 +1,21 @@
 'use client'
 
-import { getIdentityToken, PrivyProvider, useLogin, useLogout, usePrivy, useSigners, useWallets } from '@privy-io/react-auth'
+import {
+  getIdentityToken,
+  PrivyProvider,
+  useExportWallet,
+  useLogin,
+  useLogout,
+  usePrivy,
+  useSigners,
+  useWallets,
+} from '@privy-io/react-auth'
 import { useRouter } from 'next/navigation'
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import { baseSepolia } from 'viem/chains'
 
 import type { AuthUiConfig } from './config'
+import { addFakeSignerAction, removeFakeSignerAction } from './fakeWalletActions'
 import { markSignInRequested, shouldStartWebSession, takeSignInRequest } from './signInIntent'
 
 // Sign-in for the web pages that need it (consent, login, me). Components below use `useAuth()`
@@ -24,6 +34,14 @@ export interface AuthApi {
    * the result before it creates the account, so false here only means "not ready yet".
    */
   delegate: () => Promise<boolean>
+  /**
+   * Removes every signer from the User's wallet, ours included (design §4.4, before withdrawal).
+   * The wallet owner signs this in the browser. The server checks the result before it deletes.
+   */
+  undelegate: () => Promise<boolean>
+  /** Opens the wallet provider's export dialog (FR-WAL-05). False in test mode or with no wallet. */
+  canExport: boolean
+  exportWallet: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthApi | null>(null)
@@ -88,7 +106,10 @@ function FakeAuth({ children }: { children: ReactNode }) {
         await deleteWebSession()
         router.refresh()
       },
-      delegate: async () => true,
+      delegate: () => addFakeSignerAction(),
+      undelegate: () => removeFakeSignerAction(),
+      canExport: false,
+      exportWallet: async () => {},
     }),
     [busy, failed, run, router],
   )
@@ -104,7 +125,8 @@ function PrivyAuth({
 }) {
   const { ready, authenticated } = usePrivy()
   const { wallets } = useWallets()
-  const { addSigners } = useSigners()
+  const { addSigners, removeSigners } = useSigners()
+  const { exportWallet } = useExportWallet()
   const { logout } = useLogout()
   const { router, busy, failed, run } = useSessionState()
   // Google sign-in returns on a new page load, so the request mark lives in sessionStorage
@@ -153,8 +175,25 @@ function PrivyAuth({
         }
         return true
       },
+      undelegate: async () => {
+        const wallet = wallets.find((w) => w.walletClientType === 'privy')
+        if (!authenticated) return false
+        if (!wallet) return true
+        try {
+          await removeSigners({ address: wallet.address })
+          return true
+        } catch (e) {
+          console.warn('[auth] removeSigners failed', e)
+          return false
+        }
+      },
+      canExport: authenticated && wallets.some((w) => w.walletClientType === 'privy'),
+      exportWallet: async () => {
+        const wallet = wallets.find((w) => w.walletClientType === 'privy')
+        if (wallet) await exportWallet({ address: wallet.address })
+      },
     }),
-    [ready, busy, failed, authenticated, run, login, logout, router, delegation, wallets, addSigners],
+    [ready, busy, failed, authenticated, run, login, logout, router, delegation, wallets, addSigners, removeSigners, exportWallet],
   )
   return <AuthContext.Provider value={api}>{children}</AuthContext.Provider>
 }

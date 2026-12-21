@@ -5,13 +5,20 @@
   },
   "nav": {
     "language": "Language",
-    "me": "My account"
+    "me": "My account",
+    "leaderboard": "Leaderboard"
   },
   "home": {
     "title": "agent-quest",
     "lead": "Tell your personal agent: \"Sign up for agent-quest and do the quests.\" It signs up and does testnet quests for you.",
     "points": "Each finished quest gives you leaderboard points. Points have no cash value.",
-    "testnet": "Every quest runs on the Base Sepolia testnet, and the service pays the gas."
+    "testnet": "Every quest runs on the Base Sepolia testnet, and the service pays the gas.",
+    "promptTitle": "Say this to your agent",
+    "webStart": "You can also try it yourself without an agent.",
+    "webStartLink": "Start on the web",
+    "noQuests": "No quests are open right now.",
+    "withdrawn": "Your account has been deleted. Thanks for trying agent-quest.",
+    "referralSaved": "Referral code {name} saved. It will be applied when you sign up."
   },
   "notFound": {
     "title": "Page not found",
@@ -51,7 +58,9 @@
     "delegationRequired": "You need to agree to the signing delegation to sign up.",
     "rateLimited": "Too many requests. Please try again later.",
     "failed": "Something went wrong. Please try again.",
-    "account": "Account to connect"
+    "account": "Account to connect",
+    "referralLabel": "Referral code (optional)",
+    "referralHelp": "Enter the 8-character code a friend gave you. It can be applied within 24 hours of sign-up and before your first quest."
   },
   "delegation": {
     "title": "Signing delegation (once, at sign-up)",
@@ -68,7 +77,8 @@
     "wallet": "Wallet address (Base Sepolia)",
     "points": "Points",
     "pointsNote": "Points are for the leaderboard only and have no cash value.",
-    "agents": "Connected agents"
+    "agents": "Connected agents",
+    "settings": "Settings"
   },
   "agents": {
     "title": "Connected agents",
@@ -114,6 +124,77 @@
       "rate_limited": "Too many requests. Try again in a moment.",
       "temporarily_unavailable": "The wallet service is not answering. Try again in a moment.",
       "error": "Something went wrong. Try again in a moment."
+    }
+  },
+  "referral": {
+    "title": "Invite friends",
+    "lead": "When a friend signs up with your code and completes their first quest, you get referral points.",
+    "code": "Your referral code",
+    "prompt": "A sentence your friend can say to their own agent",
+    "copy": "Copy",
+    "copied": "Copied",
+    "link": "Referral link",
+    "counts": "{name} friends referred · {rewarded} rewarded",
+    "referred": "A referral code is applied to this account."
+  },
+  "history": {
+    "title": "Point history",
+    "empty": "No points yet.",
+    "when": "When",
+    "what": "What",
+    "delta": "Points",
+    "reasons": {
+      "quest_reward": "Quest reward",
+      "referral_reward": "Referral reward",
+      "adjustment": "Adjustment"
+    }
+  },
+  "questPage": {
+    "reward": "Reward",
+    "chain": "Chain",
+    "offchain": "No on-chain transaction",
+    "period": "Period",
+    "noEnd": "No end date",
+    "partner": "Partner",
+    "mockPartner": "mock service for testing",
+    "availability": "Availability",
+    "open": "Open",
+    "myStatus": "My status",
+    "referralHow": "Completes on its own when a friend signs up with your referral code and completes their first quest.",
+    "signupHow": "Completes on its own when you sign up.",
+    "signInToJoin": "Sign in to join"
+  },
+  "leaderboard": {
+    "title": "Leaderboard",
+    "empty": "Nobody is ranked yet.",
+    "rank": "Rank",
+    "handle": "Handle",
+    "points": "Points",
+    "me": "You",
+    "unranked": "not ranked"
+  },
+  "settings": {
+    "title": "Settings",
+    "exportTitle": "Export wallet",
+    "exportText": "Export your agent-quest wallet to keep its private key yourself. The key is shown only in the wallet service window; the agent-quest server never sees it. After you delete your account you cannot get back into this wallet, so export it first if you need it.",
+    "exportButton": "Export wallet",
+    "exportUnavailable": "Wallet export is not available here.",
+    "withdrawTitle": "Delete account",
+    "withdrawNotes": [
+      "Every connected agent loses access, the signing delegation is removed, and the account is deleted.",
+      "Point records are kept but no longer linked to you, and you leave the leaderboard.",
+      "Your account at the wallet service is deleted, so you cannot get back into this wallet. Testnet assets and badges stay on the chain.",
+      "You can sign up again with the same Google account, but without the sign-up reward or a referral."
+    ],
+    "confirmLabel": "Type \"{name}\" to confirm",
+    "confirmWord": "withdraw",
+    "withdrawButton": "Delete account",
+    "withdrawing": "Deleting…",
+    "errors": {
+      "signInFirst": "Sign in first.",
+      "confirmMismatch": "The confirmation word does not match.",
+      "signerStillAttached": "The signing delegation is still in place. Please try again.",
+      "failed": "Could not delete the account. Please try again later."
     }
   }
 }

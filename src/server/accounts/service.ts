@@ -12,6 +12,7 @@ import { accounts, participations, pointsLedger, quests, subjects, withdrawnIden
 import { ApiError } from '@/server/http/errors'
 import { createLogger } from '@/server/log'
 import { unavailableReason } from '@/server/quests/service'
+import { attributeReferral, type ReferralSource } from '@/server/referrals/service'
 import type { UserWallet } from '@/server/wallet/service'
 
 // Account creation, the only way an account comes to exist (FR-ACC-01, FR-ACC-02, design §4.1).
@@ -84,6 +85,8 @@ export interface CreateAccountInput {
   via: 'agent' | 'web'
   /** The agent whose sign-in created the account, if any. */
   clientId?: string
+  /** A referral code from the consent page or the referral link cookie (design §7.2 paths 1, 3). */
+  referral?: { code: string; source: ReferralSource }
 }
 
 export interface CreateAccountOptions {
@@ -123,6 +126,7 @@ export async function createAccount(db: Db, input: CreateAccountInput, opts: Cre
         now: opts.now,
       })
       const signupRewarded = rejoined ? false : await rewardSignup(tx, account, input, opts.now)
+      if (input.referral && !rejoined) await tryReferral(tx, account, input.referral, opts.now)
       const actor = input.via === 'agent' ? { type: 'agent' as const, id: input.clientId } : { type: 'user' as const, id: account.id }
       await recordAudit(tx, {
         type: 'account.created',
@@ -148,6 +152,16 @@ export async function createAccount(db: Db, input: CreateAccountInput, opts: Cre
     const raced = await findAccountByPrivyUser(db, input.identity.privyUserId)
     if (raced) return { account: raced, created: false }
     throw err
+  }
+}
+
+/** A bad code never blocks sign-up: the account is created without a referrer. */
+async function tryReferral(tx: Db, account: Account, referral: { code: string; source: ReferralSource }, now: Date): Promise<void> {
+  try {
+    await attributeReferral(tx, { referee: account, code: referral.code, source: referral.source, now })
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err
+    log.info('referral code not applied at sign-up', { source: referral.source, reason: err.code })
   }
 }
 

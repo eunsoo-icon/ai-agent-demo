@@ -28,6 +28,7 @@ export async function approveConsentAction(_prev: ConsentActionState, form: Form
       approvedScopes: form.getAll('scope').filter((s): s is string => typeof s === 'string'),
       ip: await requestIp(),
       delegationAgreed: text(form, 'delegation') === 'agree',
+      referralCode: text(form, 'referral_code'),
     })
   } catch (e) {
     return { error: webActionError(e) }

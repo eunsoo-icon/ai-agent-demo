@@ -14,6 +14,7 @@ import { oauthAuthorizationRequests, oauthCodes, oauthGrants, poppyClients } fro
 import { createLogger } from '@/server/log'
 import { ipKey } from '@/server/poppy/request'
 import { enforce } from '@/server/ratelimit/limiter'
+import type { ReferralSource } from '@/server/referrals/service'
 import type { WalletService } from '@/server/wallet/service'
 
 import { isScope, sortScopes, type Scope } from './scopes'
@@ -131,7 +132,13 @@ export async function declineConsent(deps: Pick<ConsentDeps, 'db' | 'companyId' 
 export async function accountForSession(
   deps: ConsentDeps,
   session: WebSession,
-  ctx: { via: 'agent' | 'web'; clientId?: string; ip: string; delegationAgreed: boolean },
+  ctx: {
+    via: 'agent' | 'web'
+    clientId?: string
+    ip: string
+    delegationAgreed: boolean
+    referral?: { code: string; source: ReferralSource }
+  },
 ): Promise<Account> {
   if (session.accountId) {
     const a = await findAccount(deps.db, session.accountId)
@@ -156,7 +163,7 @@ export async function accountForSession(
   const identity = await deps.identity.getIdentity(session.privyUserId)
   const { account } = await createAccount(
     deps.db,
-    { identity, wallet, via: ctx.via, clientId: ctx.clientId },
+    { identity, wallet, via: ctx.via, clientId: ctx.clientId, referral: ctx.referral },
     { hmacKeys: deps.hmacKeys, now: new Date(now * 1000) },
   )
   await attachAccount(deps.db, session.idHash, account.id)
@@ -177,6 +184,8 @@ export async function approveConsent(
     ip: string
     /** The delegation checkbox; only read when this sign-in creates the account. */
     delegationAgreed: boolean
+    /** The referral code field on the consent page (prefilled from the request or the link cookie). */
+    referralCode?: string
   },
 ): Promise<string> {
   const pending = await getConsentRequest(deps.db, input.requestId, deps.now())
@@ -190,6 +199,7 @@ export async function approveConsent(
     clientId: pending.clientId,
     ip: input.ip,
     delegationAgreed: input.delegationAgreed,
+    referral: input.referralCode?.trim() ? { code: input.referralCode, source: 'consent' } : undefined,
   })
 
   const nowSec = deps.now()

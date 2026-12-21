@@ -14,6 +14,9 @@
     "contracts:deploy:dry": "cd contracts && forge script script/Deploy.s.sol",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "quests:sync": "tsx --conditions=react-server scripts/ops/quests-sync.ts",
+    "ops:report": "tsx --conditions=react-server scripts/ops/report.ts",
+    "points:adjust": "tsx --conditions=react-server scripts/ops/points-adjust.ts",
     "spike:privy": "tsx test/live/spike/privy-spike.ts",
     "live:execute": "tsx --conditions=react-server test/live/p4-execute.ts",
     "test:e2e": "playwright test"

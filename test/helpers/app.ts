@@ -1,6 +1,7 @@
 import type { QuestDefinition } from '../../config/quests'
 
-import { handleMe } from '@/server/api/me'
+import { handleLeaderboard } from '@/server/api/leaderboard'
+import { handleMe, handleMyPoints, handleSetReferrer } from '@/server/api/me'
 import { handleGetParticipation, handleJoinQuest, handleListMyParticipations } from '@/server/api/participations'
 import { buildOpenApi } from '@/server/api/openapi'
 import { handleGetQuest, handleListQuests } from '@/server/api/quests'
@@ -96,6 +97,9 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
   const listQuests = withErrors((r: Request) => handleListQuests(r, deps))
   const getQuest = withErrors((r: Request, id: string) => handleGetQuest(r, deps, id))
   const me = withErrors((r: Request) => handleMe(r, deps), { resourceMetadataUrl })
+  const myPoints = withErrors((r: Request) => handleMyPoints(r, deps), { resourceMetadataUrl })
+  const setReferrer = withErrors((r: Request) => handleSetReferrer(r, deps), { resourceMetadataUrl })
+  const board = withErrors((r: Request) => handleLeaderboard(r, deps), { resourceMetadataUrl })
   const join = withErrors((r: Request, id: string) => handleJoinQuest(r, deps, id), { resourceMetadataUrl })
   const participation = withErrors((r: Request, id: string) => handleGetParticipation(r, deps, id), { resourceMetadataUrl })
   const myParticipations = withErrors((r: Request) => handleListMyParticipations(r, deps), { resourceMetadataUrl })
@@ -116,6 +120,9 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
     if (path === '/api/v1/openapi.json') return Response.json(buildOpenApi(origin))
     if (path === '/api/v1/quests') return listQuests(request)
     if (path === '/api/v1/me') return me(request)
+    if (path === '/api/v1/me/points' && method === 'GET') return myPoints(request)
+    if (path === '/api/v1/me/referrer' && method === 'PUT') return setReferrer(request)
+    if (path === '/api/v1/leaderboard' && method === 'GET') return board(request)
     if (path === '/api/v1/me/participations' && method === 'GET') return myParticipations(request)
     if (path === '/api/webhooks/privy' && method === 'POST') return webhook(request)
     if (path === '/api/cron/reconcile' && method === 'GET') return cron(request)

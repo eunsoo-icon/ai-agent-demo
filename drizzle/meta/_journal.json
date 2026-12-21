@@ -43,6 +43,13 @@
       "when": 1797815936017,
       "tag": "0005_quest_execution",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797818185978,
+      "tag": "0006_referrals_withdrawal_ops",
+      "breakpoints": true
     }
   ]
 }

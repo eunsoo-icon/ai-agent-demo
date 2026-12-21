@@ -2,7 +2,7 @@ import 'server-only'
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 
-import { lt } from 'drizzle-orm'
+import { and, isNotNull, lt, or } from 'drizzle-orm'
 
 import {
   oauthAccessTokens,
@@ -10,17 +10,20 @@ import {
   oauthCodes,
   oauthRefreshTokens,
   poppyReplay,
+  poppySessions,
   rateLimitCounters,
   webhookEvents,
   webSessions,
 } from '@/server/db/schema'
+import { drainPrivyCleanup } from '@/server/accounts/withdraw'
+import type { IdentityProvider } from '@/server/auth/identity'
 import type { Db } from '@/server/db/client'
 import { createLogger } from '@/server/log'
 import { openParticipationIds, reconcileParticipation, type ExecutionDeps } from '@/server/quests/reconcile'
 import { watchSignerQuorum, type QuorumExpectation, type QuorumSource, type WatchResult } from '@/server/wallet/quorum-watch'
 
 // GET /api/cron/reconcile (design §6.5 path 4, §10.5): quorum watch first (§12.5), then open
-// participations, then expired rows (§11.3).
+// participations, then Privy users left after withdrawal (§4.4), then expired rows (§11.3).
 
 const log = createLogger('cron')
 
@@ -31,6 +34,7 @@ const DAY_MS = 86_400_000
 export interface CronDeps extends ExecutionDeps {
   cronSecret: string | undefined
   quorum: { source: QuorumSource; expect: QuorumExpectation } | null
+  identity: IdentityProvider
 }
 
 function sameSecret(given: string, expected: string): boolean {
@@ -51,6 +55,19 @@ export async function cleanupExpired(db: Db, now: Date): Promise<Record<string, 
   await del('oauth_codes', db.delete(oauthCodes).where(lt(oauthCodes.expiresAt, now)).returning({ k: oauthCodes.expiresAt }))
   await del('oauth_access_tokens', db.delete(oauthAccessTokens).where(lt(oauthAccessTokens.expiresAt, now)).returning({ k: oauthAccessTokens.expiresAt }))
   await del('oauth_refresh_tokens', db.delete(oauthRefreshTokens).where(lt(oauthRefreshTokens.expiresAt, now)).returning({ k: oauthRefreshTokens.expiresAt }))
+  // Sessions idle for a day, and ended ones after 7 days (design §9.2 Poppy 테이블).
+  await del(
+    'poppy_sessions',
+    db
+      .delete(poppySessions)
+      .where(
+        or(
+          lt(poppySessions.lastSeenAt, new Date(now.getTime() - DAY_MS)),
+          and(isNotNull(poppySessions.endedAt), lt(poppySessions.endedAt, new Date(now.getTime() - 7 * DAY_MS))),
+        ),
+      )
+      .returning({ k: poppySessions.sid }),
+  )
   await del('web_sessions', db.delete(webSessions).where(lt(webSessions.expiresAt, now)).returning({ k: webSessions.expiresAt }))
   await del(
     'webhook_events',
@@ -76,7 +93,8 @@ export async function handleCron(request: Request, deps: CronDeps): Promise<Resp
     const s = p?.status ?? 'missing'
     outcomes[s] = (outcomes[s] ?? 0) + 1
   }
+  const privyUsers = await drainPrivyCleanup(deps)
   const cleaned = await cleanupExpired(deps.db, now)
-  log.info('cron run', { quorum, reconciled: ids.length, outcomes, cleaned })
-  return Response.json({ quorum, reconciled: ids.length, outcomes, cleaned })
+  log.info('cron run', { quorum, reconciled: ids.length, outcomes, privyUsers, cleaned })
+  return Response.json({ quorum, reconciled: ids.length, outcomes, privy_users: privyUsers, cleaned })
 }

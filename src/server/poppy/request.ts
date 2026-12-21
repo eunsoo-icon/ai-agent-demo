@@ -6,6 +6,7 @@ import { LIMITS } from '../../../config/limits'
 
 import type { Db } from '@/server/db/client'
 import { ApiError } from '@/server/http/errors'
+import { noteCaller } from '@/server/ops/caller'
 import { enforce } from '@/server/ratelimit/limiter'
 
 import type { AgentKeyResolver } from './agentKeys'
@@ -165,6 +166,7 @@ export async function verifyPoppyRequest(
     await enforce(deps.db, LIMITS.accountApiPerAccount, token.accountId, now)
   }
 
+  noteCaller(request, verified.clientId, token?.accountId ?? null)
   return {
     clientId: verified.clientId,
     sid: verified.sid,

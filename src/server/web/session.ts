@@ -10,6 +10,7 @@ import { appDeps } from '@/server/context'
 import { ApiError } from '@/server/http/errors'
 import { createLogger } from '@/server/log'
 import { ConsentRequestGone, DelegationConsentRequired } from '@/server/oauth/consent'
+import { normalizeReferralCode } from '@/server/referrals/service'
 import { clientIpFromHeaders } from '@/server/poppy/request'
 
 import type { WebActionError } from './errors'
@@ -42,6 +43,14 @@ export async function signedInEmail(session: WebSession): Promise<string | null>
     log.warn('could not read the signed-in email', { error: e instanceof Error ? e.message : String(e) })
     return null
   }
+}
+
+/** Referral link cookie set by /r/{code} (design §7.2 path 3): 30 days, read at sign-up. */
+export const REFERRAL_COOKIE = 'aq_ref'
+export const REFERRAL_COOKIE_MAX_AGE_SEC = 30 * 24 * 3600
+
+export async function referralFromCookie(): Promise<string | null> {
+  return normalizeReferralCode((await cookies()).get(REFERRAL_COOKIE)?.value)
 }
 
 export async function requestIp(): Promise<string> {

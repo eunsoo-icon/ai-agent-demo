@@ -5,7 +5,7 @@ import { z } from 'zod'
 
 import { BASE_SEPOLIA_CHAIN_ID } from '@/server/config/env'
 import type { Db } from '@/server/db/client'
-import { PARTICIPATION_STATUSES, participations, quests } from '@/server/db/schema'
+import { accounts, PARTICIPATION_STATUSES, participations, quests, referrals } from '@/server/db/schema'
 import { ApiError } from '@/server/http/errors'
 
 // Quest listing for agents (FR-QST-01, FR-QST-02; design §6.1, §10.3). English only (D-02).
@@ -93,7 +93,19 @@ async function statusesFor(db: Db, accountId: string, questIds: string[]): Promi
     .select({ questId: participations.questId, status: participations.status })
     .from(participations)
     .where(and(eq(participations.accountId, accountId), inArray(participations.questId, questIds)))
-  return new Map(rows.map((r) => [r.questId, r.status]))
+  const out = new Map<string, MyStatus>(rows.map((r) => [r.questId, r.status]))
+  // The referral quest has no participation rows: it is done once a referral of this account paid.
+  const referralQuests = await db.select({ id: quests.id }).from(quests).where(and(eq(quests.kind, 'referral'), inArray(quests.id, questIds)))
+  if (referralQuests.length > 0) {
+    const paid = await db
+      .select({ id: referrals.id })
+      .from(referrals)
+      .innerJoin(accounts, eq(accounts.subjectId, referrals.referrerSubjectId))
+      .where(and(eq(accounts.id, accountId), eq(referrals.status, 'rewarded')))
+      .limit(1)
+    if (paid.length > 0) for (const q of referralQuests) out.set(q.id, 'confirmed')
+  }
+  return out
 }
 
 /** Published quests: everything except drafts. With `accountId`, each carries my_status. */

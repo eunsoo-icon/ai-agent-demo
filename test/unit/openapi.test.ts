@@ -33,8 +33,11 @@ describe('buildOpenApi', () => {
 
   it('documents the quest, participation and account endpoints', () => {
     expect(Object.keys(spec.paths).sort()).toEqual([
+      '/leaderboard',
       '/me',
       '/me/participations',
+      '/me/points',
+      '/me/referrer',
       '/participations/{participationId}',
       '/quests',
       '/quests/{questId}',
@@ -59,6 +62,10 @@ describe('buildOpenApi', () => {
 
   it('names the scope each operation needs', () => {
     expect(spec.paths['/me'].get.security).toEqual([{ poppyOAuth: ['profile:read'] }])
+    expect(spec.paths['/me/points'].get.security).toEqual([{ poppyOAuth: ['profile:read'] }])
+    expect(spec.paths['/me/referrer'].put.security).toEqual([{ poppyOAuth: ['profile:write'] }])
+    expect(spec.paths['/leaderboard'].get.security).toEqual([{}, { poppyOAuth: ['profile:read'] }])
+    expect(spec.components.schemas.SetReferrer).toMatchObject({ additionalProperties: false, required: ['code'] })
     // Quests work signed out too; a token adds my_status.
     expect(spec.paths['/quests'].get.security).toEqual([{}, { poppyOAuth: ['quests:read'] }])
     const quest = spec.components.schemas.Quest as { properties: Record<string, unknown> }

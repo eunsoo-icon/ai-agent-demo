@@ -5,13 +5,20 @@
   },
   "nav": {
     "language": "언어",
-    "me": "내 정보"
+    "me": "내 정보",
+    "leaderboard": "리더보드"
   },
   "home": {
     "title": "agent-quest",
     "lead": "개인 에이전트에게 \"agent-quest 가입해서 퀘스트 해줘\" 라고 말해 보세요. 에이전트가 가입하고 테스트넷 퀘스트를 대신 수행합니다.",
     "points": "퀘스트를 완료하면 리더보드용 포인트를 받습니다. 포인트에는 현금 가치가 없습니다.",
-    "testnet": "모든 퀘스트는 Base Sepolia 테스트넷에서 진행되고, 가스비는 서비스가 냅니다."
+    "testnet": "모든 퀘스트는 Base Sepolia 테스트넷에서 진행되고, 가스비는 서비스가 냅니다.",
+    "promptTitle": "에이전트에게 이렇게 말해 보세요",
+    "webStart": "에이전트 없이 직접 해 볼 수도 있습니다.",
+    "webStartLink": "웹에서 시작하기",
+    "noQuests": "지금 열린 퀘스트가 없습니다.",
+    "withdrawn": "탈퇴가 끝났습니다. 그동안 이용해 주셔서 고맙습니다.",
+    "referralSaved": "추천 코드 {name} 을(를) 기억해 두었습니다. 가입하면 추천인에게 연결됩니다."
   },
   "notFound": {
     "title": "페이지를 찾을 수 없습니다",
@@ -51,7 +58,9 @@
     "delegationRequired": "서명 위임에 동의해야 가입할 수 있습니다.",
     "rateLimited": "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "failed": "처리하지 못했습니다. 다시 시도해 주세요.",
-    "account": "연결될 계정"
+    "account": "연결될 계정",
+    "referralLabel": "추천 코드 (선택)",
+    "referralHelp": "친구에게 받은 8자리 코드가 있으면 입력하세요. 가입 후 24시간 안, 첫 퀘스트 전까지만 적용할 수 있습니다."
   },
   "delegation": {
     "title": "서명 위임 동의 (가입 시 1회)",
@@ -68,7 +77,8 @@
     "wallet": "지갑 주소 (Base Sepolia)",
     "points": "포인트",
     "pointsNote": "포인트는 순위 표시용이며 금전 가치가 없습니다.",
-    "agents": "연결된 에이전트"
+    "agents": "연결된 에이전트",
+    "settings": "설정"
   },
   "agents": {
     "title": "연결된 에이전트",
@@ -114,6 +124,77 @@
       "rate_limited": "요청이 너무 많습니다. 잠시 후 다시 시도하세요.",
       "temporarily_unavailable": "지갑 서비스가 응답하지 않습니다. 잠시 후 다시 시도하세요.",
       "error": "처리하지 못했습니다. 잠시 후 다시 시도하세요."
+    }
+  },
+  "referral": {
+    "title": "친구 추천",
+    "lead": "친구가 내 코드로 가입해 첫 퀘스트를 완료하면 추천 보상 포인트를 받습니다.",
+    "code": "내 추천 코드",
+    "prompt": "친구가 자기 에이전트에게 그대로 말하면 되는 문장",
+    "copy": "복사",
+    "copied": "복사했습니다",
+    "link": "추천 링크",
+    "counts": "추천한 친구 {name}명 · 보상 받음 {rewarded}명",
+    "referred": "추천 코드가 적용된 계정입니다."
+  },
+  "history": {
+    "title": "포인트 이력",
+    "empty": "아직 포인트 이력이 없습니다.",
+    "when": "일시",
+    "what": "내용",
+    "delta": "포인트",
+    "reasons": {
+      "quest_reward": "퀘스트 보상",
+      "referral_reward": "추천 보상",
+      "adjustment": "운영 조정"
+    }
+  },
+  "questPage": {
+    "reward": "보상",
+    "chain": "체인",
+    "offchain": "체인 거래 없음",
+    "period": "기간",
+    "noEnd": "종료일 없음",
+    "partner": "파트너",
+    "mockPartner": "테스트용 모의 서비스",
+    "availability": "참여 가능 여부",
+    "open": "참여할 수 있음",
+    "myStatus": "내 상태",
+    "referralHow": "친구가 내 추천 코드로 가입해 첫 퀘스트를 완료하면 자동으로 완료됩니다.",
+    "signupHow": "가입하면 자동으로 완료됩니다.",
+    "signInToJoin": "로그인하고 참여하기"
+  },
+  "leaderboard": {
+    "title": "리더보드",
+    "empty": "아직 순위에 오른 사람이 없습니다.",
+    "rank": "순위",
+    "handle": "닉네임",
+    "points": "포인트",
+    "me": "내 순위",
+    "unranked": "순위 없음"
+  },
+  "settings": {
+    "title": "설정",
+    "exportTitle": "지갑 내보내기",
+    "exportText": "내 agent-quest 지갑의 개인 키를 직접 보관하려면 내보내세요. 키는 지갑 서비스 창에만 표시되고 agent-quest 서버는 볼 수 없습니다. 탈퇴하면 이 지갑에 다시 접근할 수 없으므로 필요하면 먼저 내보내세요.",
+    "exportButton": "지갑 내보내기",
+    "exportUnavailable": "이 환경에서는 지갑을 내보낼 수 없습니다.",
+    "withdrawTitle": "탈퇴",
+    "withdrawNotes": [
+      "연결된 모든 에이전트의 권한과 서명 위임이 해제되고 계정이 삭제됩니다.",
+      "포인트 기록은 지우지 않고 나와의 연결만 끊어 익명으로 보존하며, 리더보드에서 빠집니다.",
+      "지갑 서비스의 내 계정이 삭제되어 이 지갑에 다시 접근할 수 없습니다. 테스트넷 자산과 배지는 체인에 그대로 남습니다.",
+      "같은 Google 계정으로 다시 가입할 수 있지만 가입 보상은 다시 받지 않고 추천도 적용되지 않습니다."
+    ],
+    "confirmLabel": "확인을 위해 \"{name}\" 을(를) 입력하세요",
+    "confirmWord": "탈퇴",
+    "withdrawButton": "탈퇴하기",
+    "withdrawing": "탈퇴하는 중…",
+    "errors": {
+      "signInFirst": "먼저 로그인하세요.",
+      "confirmMismatch": "확인 문구가 맞지 않습니다.",
+      "signerStillAttached": "서명 위임이 아직 해제되지 않았습니다. 다시 시도해 주세요.",
+      "failed": "탈퇴하지 못했습니다. 잠시 후 다시 시도해 주세요."
     }
   }
 }

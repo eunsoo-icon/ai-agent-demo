@@ -12,6 +12,7 @@ import type { Db } from '@/server/db/client'
 import { accounts, FAILURE_CODES, MAX_PARTICIPATION_ATTEMPTS, participations, pointsLedger, quests } from '@/server/db/schema'
 import { ApiError } from '@/server/http/errors'
 import { createLogger } from '@/server/log'
+import { settleReferral } from '@/server/referrals/service'
 import { globalGasBudgetWei } from '@/server/settings/settings'
 import type { WalletService } from '@/server/wallet/service'
 
@@ -172,7 +173,7 @@ async function confirm(deps: ExecutionDeps, p: Participation, txHash: Hex, gasCo
         at: now,
       })
     }
-    // Referral reward check (design §7.2) arrives with referral attribution in P5.
+    await settleReferral(tx, row.subjectId, now)
     await pauseOverBudget(tx, quest, now)
     log.info('participation confirmed', { questId: row.questId, attempt: row.attempt, gasCostWei: gasCostWei.toString() })
     return row

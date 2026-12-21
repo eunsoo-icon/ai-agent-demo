@@ -2,6 +2,7 @@
 // P1: subjects, accounts, quests, participations, points_ledger. P2: Poppy clients, sessions, replay, rate limits.
 // P3: web sessions, OAuth, agent identities, audit events, withdrawn identities.
 // P4: settings (kill switch, global gas budget), webhook event de-duplication.
+// P5: referrals, Privy user deletion queue, hourly API usage.
 // Append-only triggers (points_ledger, audit_events) live in custom SQL migrations.
 
 import { sql } from 'drizzle-orm'
@@ -466,4 +467,71 @@ export const webhookEvents = pgTable(
     receivedAt: tstz('received_at').notNull().defaultNow(),
   },
   (t) => [index('webhook_events_received_idx').on(t.receivedAt)],
+)
+
+// ---------------------------------------------------------------- Referrals, withdrawal, operations (P5)
+
+export const REFERRAL_STATUSES = ['attributed', 'rewarded', 'void'] as const
+export const REFERRAL_VOID_REASONS = ['referrer_withdrawn', 'referral_quest_unavailable', 'referrer_limit_reached'] as const
+export const REFERRAL_SOURCES = ['consent', 'api', 'link'] as const
+
+/** One attribution per referee, never changed (FR-REF-02, design §7.2). */
+export const referrals = pgTable(
+  'referrals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    referrerSubjectId: uuid('referrer_subject_id')
+      .notNull()
+      .references(() => subjects.id),
+    refereeSubjectId: uuid('referee_subject_id')
+      .notNull()
+      .unique()
+      .references(() => subjects.id),
+    status: text('status', { enum: REFERRAL_STATUSES }).notNull().default('attributed'),
+    voidReason: text('void_reason', { enum: REFERRAL_VOID_REASONS }),
+    source: text('source', { enum: REFERRAL_SOURCES }).notNull(),
+    attributedAt: tstz('attributed_at').notNull().defaultNow(),
+    rewardedAt: tstz('rewarded_at'),
+  },
+  (t) => [
+    check('referrals_not_self_ck', sql`${t.referrerSubjectId} <> ${t.refereeSubjectId}`),
+    check('referrals_status_ck', sql`${t.status} IN (${inList(REFERRAL_STATUSES)})`),
+    check('referrals_void_ck', sql`(${t.status} = 'void') = (${t.voidReason} IS NOT NULL)`),
+    check('referrals_void_reason_ck', sql`${t.voidReason} IS NULL OR ${t.voidReason} IN (${inList(REFERRAL_VOID_REASONS)})`),
+    check('referrals_source_ck', sql`${t.source} IN (${inList(REFERRAL_SOURCES)})`),
+    index('referrals_referrer_idx').on(t.referrerSubjectId, t.status),
+  ],
+)
+
+/**
+ * Privy users to delete after withdrawal (design §4.4). Retried by the cron with backoff; the row
+ * holds only the Privy user id, never a subject or account id.
+ */
+export const privyCleanupQueue = pgTable(
+  'privy_cleanup_queue',
+  {
+    privyUserId: text('privy_user_id').primaryKey(),
+    attempts: smallint('attempts').notNull().default(0),
+    nextAttemptAt: tstz('next_attempt_at').notNull().defaultNow(),
+    lastError: text('last_error'),
+  },
+  (t) => [index('privy_cleanup_next_idx').on(t.nextAttemptAt)],
+)
+
+/**
+ * Requests per hour, agent and pseudonymous subject (FR-OPS-02, design §12.3). `subject_key` is
+ * the subject id for signed-in calls and '-' otherwise; `client_id` is '-' when unverified.
+ */
+export const apiUsageHourly = pgTable(
+  'api_usage_hourly',
+  {
+    bucket: tstz('bucket').notNull(),
+    clientId: text('client_id').notNull(),
+    subjectKey: text('subject_key').notNull(),
+    route: text('route').notNull(),
+    ok: integer('ok').notNull().default(0),
+    clientError: integer('client_error').notNull().default(0),
+    serverError: integer('server_error').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.bucket, t.clientId, t.subjectKey, t.route] }), index('api_usage_bucket_idx').on(t.bucket)],
 )

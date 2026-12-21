@@ -656,6 +656,13 @@ sequenceDiagram
 - 감사 로그: 기존 행은 수정하지 않는다. 감사 로그에는 처음부터 개인정보를 넣지 않는다 (§11.4).
 - Privy 사용자 삭제: Privy 는 사용자 삭제 시 지갑을 지우지 않고 "soft delete"(연결 해제·보관)하며 복구가 사실상 어렵다고 경고한다 (Privy 문서 "Deleting users"). 탈퇴 화면에서 내보내기를 먼저 권하고, 탈퇴 후 Privy 사용자를 삭제한다 (Q-01 결정).
 - 재가입: 같은 Google 계정으로 다시 가입하면 새 Privy 사용자, 새 지갑, 새 subject 가 생긴다. 보상 처리는 §4.5.
+- 구현 (P5): `src/server/accounts/withdraw.ts` 의 `withdrawAccount` 가 위 트랜잭션을 한 번에 한다.
+  - 우리 signer 상태가 `missing` 이 아니면 `SignerStillAttached` 로 거부하고 아무것도 바꾸지 않는다.
+  - grant·토큰·인가 코드·웹 세션·agent_identities 는 계정 FK cascade 로 지운다. 감사 로그는 `wallet.signer_removed`, `account.withdrawn`.
+  - Privy 사용자 삭제는 `privy_cleanup_queue` 에 넣고 응답 뒤(`after()`) 한 번 시도한다. 실패하면 하루 1회 cron 이 60초 × 2^(n-1)(최대 하루) 뒤에 다시 시도한다. Privy 의 404 는 이미 지워진 것으로 본다.
+  - 확인 문구는 화면 언어의 단어(ko `탈퇴`, en `withdraw`)이고, 브라우저와 Server Action 이 둘 다 검사한다(`confirmsWithdrawal`).
+  - 화면은 `/{lang}/me/settings` 이고, 끝나면 로그아웃 후 `/{lang}?withdrawn=1` 로 간다.
+  - 테스트 모드에서는 Server Action `removeFakeSignerAction`·`addFakeSignerAction` 이 가짜 지갑 상태를 바꿔 `removeSigners`·`addSigners` 를 흉내 낸다.
 
 ### 4.5 재가입 보상 차단 (Q-02 결정, requirements D-15)
 
@@ -959,6 +966,8 @@ sequenceDiagram
 
 - 코드: 8자, Crockford Base32 대문자 (혼동 문자 제외), 계정 생성 시 발급, UNIQUE.
 - 추천 링크: `https://quest.example/r/{code}` (웹 경로, 쿠키 `aq_ref` 30일 저장 후 가입 시 적용).
+  - 구현: 언어 프록시가 `/{lang}/r/{code}` 로 보낸다. 라우트는 형식이 맞는 코드만 쿠키(httpOnly, SameSite=Lax)에 넣고 `303 /{lang}?ref={code}` 로 보낸다.
+  - 홈은 코드가 가입할 때 적용된다고 알린다. 코드가 실제로 있는지는 계정을 만들 때 확인한다.
 - 프롬프트 (계정 언어별, NFR-MKT-01 준수):
   - ko: `agent-quest(https://quest.example)에 추천 코드 {code} 로 가입해서 테스트넷 퀘스트를 해 줘. 포인트와 리더보드 순위를 받을 수 있어.`
   - en: `Sign me up for agent-quest (https://quest.example) with referral code {code} and do the testnet quests. I get points and a leaderboard rank.` (P3 구현 때 "I can earn" 을 "I get" 으로 바꿨다. 금지어 목록의 "earn money" 와 겹치지 않더라도 "earn" 은 돈벌이로 읽힐 수 있어서다. 사전 문구도 같은 이유로 "earn" 을 쓰지 않는다)
@@ -976,19 +985,42 @@ sequenceDiagram
 
 검증: 자기 코드 금지(추천인 subject ≠ 피추천인 subject), 탈퇴한 추천인의 코드 거부, 재가입 계정(`accounts.rejoined`)은 피추천인이 될 수 없음(§4.5, `409 referral_not_allowed`), 존재하지 않는 코드는 `404 referral_code_not_found`.
 
+구현 (P5, `src/server/referrals/service.ts`):
+
+- 코드는 대소문자를 구분하지 않고 받아 대문자로 맞춘다. 형식은 `^[0-9A-HJKMNP-TV-Z]{8}$`.
+- 경로별 `referrals.source` 는 1번 `consent`, 2번 `api`, 3번 `link` 다.
+- 3번은 웹 가입(`/{lang}/login`) 때 쿠키를 적용한다. 동의 화면은 인가 요청에 `referral_code` 가 없으면 쿠키 값을 입력칸에 미리 채운다. 이때는 `consent` 로 기록된다.
+- 1·3번에서 코드가 틀리거나 조건이 맞지 않아도 가입은 막지 않고 경고 로그만 남긴다. 2번은 오류를 그대로 돌려준다.
+- 탈퇴한 추천인은 계정 행이 없으므로 그 코드는 `404 referral_code_not_found` 가 된다.
+- 동시에 두 요청이 오면 `referee_subject_id` UNIQUE 에 `ON CONFLICT DO NOTHING` 을 걸어 한 건만 남긴다. 나머지 요청은 `409` 를 받는다.
+
 **보상 (FR-REF-03, D-10)**
 
 - 조건: 피추천인의 **가입 외 퀘스트 첫 `confirmed`**. 확정 트랜잭션 안에서 검사한다.
 - 추천인이 활성(탈퇴 안 함)이고, `referral` 퀘스트가 활성이며 한도 여유가 있고, 추천인의 보상 건수가 `maxRewardedPerReferrer` 미만이면 원장에 `referral_reward` 를 기록하고 `referrals.status = rewarded` 로 바꾼다.
 - 조건을 못 채우면 `void` 와 사유를 남긴다. 나중에 다시 주지 않는다.
+  - 사유는 `referrer_withdrawn`, `referral_quest_unavailable`(퀘스트 비활성·기간 밖·한도 소진), `referrer_limit_reached` 다.
+- 구현: 참여 확정 트랜잭션 안에서 `settleReferral` 을 부른다(`src/server/quests/reconcile.ts`).
+  - 보상은 퀘스트 `reward_paid_points` 와 `referrals.status` 를 모두 조건부로 UPDATE 해서 한 번만 준다. 앞의 UPDATE 가 한도를 확인한다.
+  - 감사 로그는 `referral.attributed`(source 포함), `referral.rewarded`, `referral.voided`, `points.credited` 다.
+- 추천 보상을 한 번이라도 받은 추천인에게는 추천 퀘스트의 "내 상태" 가 `confirmed` 로 보인다.
 - 유일 제약: `referrals.referee_subject_id` UNIQUE, 원장 `(source_type='referral', source_id=referral.id)` UNIQUE.
 
 ### 7.3 리더보드 (FR-RWD-03)
 
 - 표시 이름: 가입 시 무작위로 만든 핸들 (예: `quester-7F3K`). 이메일, 지갑 주소를 쓰지 않는다 (NFR-PRV-01, Q-04 결정).
 - 집계: 익명화되지 않은 subject 의 `SUM(delta)` 상위 100명, 동점은 먼저 도달한 순서.
-- 캐시: `'use cache'` + `cacheLife` 60초, 원장 기록 시 `updateTag('leaderboard')`.
-- 에이전트 API `GET /api/v1/leaderboard` 는 인증 없이 쓴다. 로그인한 경우 내 순위를 함께 준다.
+  - 구현은 SQL 한 번이다(`src/server/points/service.ts`).
+  - 합계가 0 보다 큰 subject 만 넣는다.
+  - 순위는 `row_number() over (order by points desc, 마지막 원장 시각 asc, 마지막 원장 id asc)` 다.
+- 캐시 (P5 변경): Next 캐시를 쓰지 않고 요청마다 집계한다.
+  - 원장 기록은 Route Handler·cron·확정 경로에서 일어나는데, `updateTag` 는 Server Action 에서만 쓸 수 있다.
+  - `'use cache'` 페이지는 빌드할 때 DB 에 닿는다.
+  - 상위 100명을 인덱스 있는 원장에서 집계하는 비용은 작아서 단순한 쪽을 골랐다.
+  - 비로그인 API 응답만 `Cache-Control: public, max-age=30` 이고, 토큰이 있으면 `no-store` 다.
+- 에이전트 API `GET /api/v1/leaderboard` 는 인증 없이 쓴다.
+  - `profile:read` 토큰이 있으면 `me`(핸들·순위·포인트)를 함께 준다. 순위 밖이면 rank 는 `null` 이다.
+  - 웹 화면은 `/{lang}/leaderboard` 다.
 
 ---
 
@@ -1141,6 +1173,7 @@ erDiagram
     uuid referee_subject_id FK,UK
     text status
     text void_reason
+    text source
     timestamptz attributed_at
     timestamptz rewarded_at
   }
@@ -1303,11 +1336,17 @@ ERD 에 없는 보조 테이블: `withdrawn_identities`(다른 테이블과 의�
 | referrer_subject_id | uuid | FK subjects, NN | |
 | referee_subject_id | uuid | FK subjects, UK, NN | 귀속 1회 |
 | status | text | NN | `attributed` / `rewarded` / `void` |
-| void_reason | text | | |
+| void_reason | text | | `referrer_withdrawn` / `referral_quest_unavailable` / `referrer_limit_reached` |
+| source | text | NN | 귀속 경로 `consent` / `api` / `link` (P5 추가) |
 | attributed_at | timestamptz | NN | |
 | rewarded_at | timestamptz | | |
 
-`CHECK (referrer_subject_id <> referee_subject_id)`.
+제약:
+- `CHECK (referrer_subject_id <> referee_subject_id)`
+- `CHECK ((status = 'void') = (void_reason IS NOT NULL))`
+- status·void_reason·source 값 CHECK
+
+마이그레이션 `0006_referrals_withdrawal_ops`.
 
 #### OAuth 테이블
 
@@ -1330,13 +1369,13 @@ ERD 에 없는 보조 테이블: `withdrawn_identities`(다른 테이블과 의�
 |---|---|---|
 | `web_sessions` | `id_hash` PK, `account_id`, `expires_at`, `last_seen_at` | 웹 로그인 |
 | `rate_limit_counters` | PK `(key, window_start)`, `count` | 고정 창 카운터 (§11.2) |
-| `api_usage_hourly` | PK `(bucket, client_id, subject_key, route)`, `ok`, `client_error`, `server_error` | FR-OPS-02. 미인증은 `subject_key='-'` |
+| `api_usage_hourly` | PK `(bucket, client_id, subject_key, route)`, `ok`, `client_error`, `server_error` | FR-OPS-02. 미인증은 `subject_key='-'`, 서명 검증 전에 끝난 요청은 `client_id='-'`. `subject_key` 는 계정이 아니라 subject id 라서 탈퇴한 뒤에도 의미가 있다. `route` 는 `GET /api/v1/quests/{questId}` 처럼 메서드와 경로 패턴. 마이그레이션 0006 |
 | `audit_events` | `id`, `occurred_at`, `event_type`, `subject_id`, `actor_type`, `actor_id`, `target_type`, `target_id`, `metadata` jsonb | NFR-SEC-06, append-only 트리거 |
 | `feedback_reports` | `id`, `client_id`, `sid`, `task`, `description`, `created_at` | FR-INT-07 |
 | `webhook_events` | `event_id` PK(svix-id), `received_at` | 웹훅 중복 제거. cron 이 7일 지난 행을 지운다 |
 | `withdrawn_identities` | `identity_hmac` bytea PK, `key_version` smallint, `withdrawn_on` date | 재가입 보상 차단 (§4.5). FK 없음 |
-| `privy_cleanup_queue` | `privy_user_id` PK, `reason`, `attempts`, `next_attempt_at` | Privy 사용자 삭제 재시도 |
-| `settings` | `key` PK(CHECK 로 `execution_kill_switch`, `global_gas_budget_wei` 만), `value` jsonb, `updated_at` | 전체 가스 예산, 긴급 중지 스위치. 운영자는 SQL 로 넣는다: `INSERT INTO settings (key, value) VALUES ('global_gas_budget_wei', '"50000000000000000"') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();`. 예산은 JSON 문자열(숫자만)로 넣는다(안전 정수 범위의 JSON 숫자도 받는다). 스위치를 끄려면 `UPDATE settings SET value = 'false' WHERE key = 'execution_kill_switch'`. 마이그레이션 `0005_quest_execution` |
+| `privy_cleanup_queue` | `privy_user_id` PK, `attempts`, `next_attempt_at`, `last_error` | Privy 사용자 삭제 재시도 (§4.4). 마이그레이션 0006 |
+| `settings` | `key` PK(CHECK 로 `execution_kill_switch`, `global_gas_budget_wei` 만), `value` jsonb, `updated_at` | 전체 가스 예산, 긴급 중지 스위치. 운영자는 SQL 로 넣는다: `INSERT INTO settings (key, value) VALUES ('global_gas_budget_wei', '"50000000000000000"') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();`. 예산은 JSON 문자열(숫자만)로 넣는다(JSON 숫자도 받는다). 서버는 `value #>> '{}'` 로 텍스트를 읽는다. P5 에서 고친 버그: jsonb 매핑이 JSON 문자열을 JS 숫자로 다시 파싱해서, 2^53 을 넘는 예산을 무시했다. 예시값 0.05 ETH(5e16 wei)도 여기에 해당한다. 스위치를 끄려면 `UPDATE settings SET value = 'false' WHERE key = 'execution_kill_switch'`. 마이그레이션 `0005_quest_execution` |
 
 ### 9.3 인덱스 전략
 
@@ -1422,8 +1461,8 @@ OpenAPI 에는 `securitySchemes.poppyOAuth`(type `oauth2`, `authorizationCode` f
 | POST | `/quests/{questId}/participations` | `quests:execute` | 참여 (멱등) | FR-QST-03, 04 |
 | GET | `/participations/{participationId}` | `quests:read` | 참여 결과 | FR-QST-05 |
 | GET | `/me/participations` | `quests:read` | 내 참여 목록 (`?status=`, 커서) | FR-QST-02, 05 |
-| GET | `/me` | `profile:read` | 지갑 주소, 포인트 잔액, 추천 코드·프롬프트 (P3 는 `referral.code`·`prompt` 만. `url`·`referred` 는 귀속 기능과 함께 P5) | FR-RWD-02, FR-REF-01 |
-| GET | `/me/points` | `profile:read` | 원장 이력 (커서) | FR-RWD-02 |
+| GET | `/me` | `profile:read` | 지갑 주소, 포인트 잔액, 추천 코드·링크·프롬프트, 추천 적용 여부 | FR-RWD-02, FR-REF-01 |
+| GET | `/me/points` | `profile:read` | 원장 이력 (최신순 20건, 커서) | FR-RWD-02 |
 | PUT | `/me/referrer` | `profile:write` | 추천 코드 적용 (1회) | FR-REF-02 |
 | GET | `/leaderboard` | 없음 | 상위 100 (+ 내 순위) | FR-RWD-03 |
 | GET | `/openapi.json` | 없음 | 명세 | FR-INT-03 |
@@ -1479,12 +1518,12 @@ Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 S
   }
 }
 
-// PointsHistory
+// PointsHistory: quest_id 는 참여한 퀘스트, 추천 보상은 "referral", 운영 조정은 null
 { "entries": [ { "id": "1024", "delta": 0, "reason": "quest_reward", "quest_id": "mint-badge", "created_at": "…" } ],
   "next_cursor": null }
 
-// Leaderboard
-{ "entries": [ { "rank": 1, "handle": "quester-7F3K", "points": 0 } ], "me": { "rank": 12, "points": 0 }, "generated_at": "…" }
+// Leaderboard: me 는 profile:read 토큰이 있을 때만 있다. 순위 밖이면 rank 가 null
+{ "entries": [ { "rank": 1, "handle": "quester-7F3K", "points": 0 } ], "me": { "rank": 12, "handle": "quester-2M9X", "points": 0 }, "generated_at": "…" }
 ```
 
 #### `POST /quests/{questId}/participations`
@@ -1500,8 +1539,11 @@ Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 S
 
 #### `PUT /me/referrer`
 
-- 요청: `{ "code": "K7Q2M9XD" }`
+- 요청: `{ "code": "K7Q2M9XD" }`.
+  - 본문은 4 KiB 이하의 JSON 객체여야 한다.
+  - 다음은 `400 invalid_request` 다 (`src/server/http/json.ts`, §11.5): `code` 외의 필드, 깊이와 상관없는 중복 멤버, 배열, 문자열이 아닌 `code`.
 - 응답: `200 { "referred": true }`, `404 referral_code_not_found`, `409 referral_not_allowed`.
+  - `409` 의 `error_description` 에 이유가 있다: 이미 적용됨, 24시간 지남, 가입 외 퀘스트 시작, 자기 코드, 재가입 계정.
 
 ### 10.4 웹 전용
 
@@ -1538,6 +1580,33 @@ Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 S
 | NFR-SEC-06 감사 로그 | §11.4 | T-06-a 계정 생성, 위임 설정, 에이전트 연결·해제, 퀘스트 실행 접수·확정·실패, 포인트 증감, 탈퇴마다 감사 행이 1개 이상 생긴다. T-06-b `audit_events` UPDATE·DELETE 가 트리거로 막힌다. T-06-c 감사 metadata 스키마에 이메일·Privy ID·Poppy User ID 필드가 없다 (zod 스키마 검사) |
 
 CLAUDE.md 원칙대로, 새 검증 로직마다 로직을 뒤집었을 때 해당 테스트가 실제로 실패하는지 한 번 확인하고 PR 설명에 남긴다.
+
+**검증 테스트 위치 (SC-03, P5 확인 2026-12-21)**: 모두 통과했다. live 는 실제 Privy 를 부르는 수동 실행이고, 나머지는 `pnpm test`, `pnpm test:contracts` 로 돈다.
+
+| ID | 테스트 파일 |
+|---|---|
+| T-01-a | [test/unit/chain/templates.test.ts](../test/unit/chain/templates.test.ts) |
+| T-01-b, T-01-d | [test/integration/participations.test.ts](../test/integration/participations.test.ts) |
+| T-01-c | [test/unit/chain/architecture.test.ts](../test/unit/chain/architecture.test.ts) |
+| T-02-a·b·c (live) | [test/live/spike/privy-spike.ts](../test/live/spike/privy-spike.ts) (`pnpm spike:privy inspect·deny·guard`, P4 재실행 통과). value > 0 은 `contracts/test` 의 forge `test_rejectsValue` |
+| T-02-d | [test/integration/accounts.test.ts](../test/integration/accounts.test.ts), [test/integration/participations.test.ts](../test/integration/participations.test.ts) |
+| T-03-a | [test/unit/secrets-scan.test.ts](../test/unit/secrets-scan.test.ts) |
+| T-03-b | [test/unit/env.test.ts](../test/unit/env.test.ts) |
+| T-03-c | [test/unit/log.test.ts](../test/unit/log.test.ts) |
+| T-04-a, T-04-b | [test/integration/poppy/request.test.ts](../test/integration/poppy/request.test.ts) |
+| T-04-c | [test/integration/referrals.test.ts](../test/integration/referrals.test.ts) (추천인 상한), [test/integration/participations.test.ts](../test/integration/participations.test.ts) (퀘스트 한도, 일일 실행) |
+| T-04-d | [test/integration/withdraw.test.ts](../test/integration/withdraw.test.ts) (탈퇴 후 재가입, 스키마에 FK 없음), [test/integration/referrals.test.ts](../test/integration/referrals.test.ts), [test/e2e/browser-agent.spec.ts](../test/e2e/browser-agent.spec.ts) |
+| T-05-a | [test/integration/poppy/request.test.ts](../test/integration/poppy/request.test.ts) |
+| T-05-b·c·d | [test/integration/oauth/signin.test.ts](../test/integration/oauth/signin.test.ts) |
+| T-05-e | [test/integration/reconcile.test.ts](../test/integration/reconcile.test.ts) |
+| T-06-a | [test/integration/accounts.test.ts](../test/integration/accounts.test.ts), [test/integration/participations.test.ts](../test/integration/participations.test.ts), [test/integration/withdraw.test.ts](../test/integration/withdraw.test.ts), [test/integration/referrals.test.ts](../test/integration/referrals.test.ts) (포인트 조정) |
+| T-06-b, T-06-c | [test/integration/accounts.test.ts](../test/integration/accounts.test.ts) |
+
+T-03-a 는 git 이 커밋할 파일(추적 파일과 무시되지 않은 새 파일)에서 아래를 찾는다. 찾으면 파일과 종류만 보여 주고 값은 출력하지 않는다.
+- PEM 개인키, P-256 PKCS#8 base64, Privy 앱 시크릿 형태, 64자리 hex
+- `.env.local` 이 있으면 그 안의 비밀값
+
+`contracts/broadcast/` 의 거래·블록 해시와 `test/fixtures/` 는 64자리 hex 검사에서 뺀다.
 
 ### 11.2 시빌·요청 한도 (NFR-SEC-04)
 
@@ -1642,7 +1711,35 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | 포인트 조정 (FR-OPS-03) | `pnpm points:adjust --subject <id> --delta -10 --reason "duplicate reward"` → 원장 `adjustment` 행 + 감사 로그 |
 | 가스 (FR-OPS-04) | `pnpm ops:report` 에 퀘스트별·전체 누적 가스와 예산 대비 비율. 초과 시 자동 중지 (§6.6) |
 | 추천 지표 (SC-04) | `pnpm ops:report` 에 추천 귀속·보상 건수 |
-| 정책 점검 | `pnpm privy:check` 가 원격 정책·signer 구성을 파일과 비교 |
+| 정책 점검 | `pnpm privy:check` 가 원격 정책·signer 구성을 파일과 비교. 지금은 `pnpm spike:privy inspect` 가 같은 비교를 하고, 별도 스크립트는 만들지 않았다 |
+
+구현 (P5): `scripts/ops/*.ts` 는 얇은 CLI 이고, 로직은 `src/server/ops/{questSync,report,points,usage}.ts` 에 있어서 레벨 1 테스트를 받는다.
+
+공통:
+- `.env.local` 의 `DATABASE_URL_UNPOOLED` 로 붙는다. 없으면 `DATABASE_URL` 을 쓴다.
+- 연결 문자열은 출력하지 않고 호스트 이름만 보여 준다.
+- WARP 환경에서는 `NODE_EXTRA_CA_CERTS` 를 먼저 설정한다.
+
+`pnpm quests:sync [--dry-run] [--yes] [--operator NAME]`
+- 바뀐 필드를 `DB 값 -> 설정 값` 으로 보여 주고, 확인을 받은 뒤 한 트랜잭션에서 반영한다.
+- 새로 생기거나 바뀐 퀘스트마다 감사 `quest.updated`(actor `operator`)를 남긴다.
+- 서비스가 가스 예산으로 멈춘 퀘스트는 `paused (gas_budget_exhausted)` 로 보여서 차이로 잡히고, 반영하면 재개된다.
+- 카운터(예약·지급·가스 누적)는 건드리지 않는다. 설정에 없는 DB 퀘스트는 알리기만 한다.
+
+`pnpm ops:report [--since 24h] [--limit 20]`
+- client_id 별·subject 별 요청 수와 4xx/5xx 비율.
+- 온체인 퀘스트별 가스 누적·예산·비율, 전체 예산 대비 비율.
+- 기간 안에 귀속된 추천의 귀속·보상·무효(사유별) 건수.
+
+`pnpm points:adjust --subject <uuid> --delta <int> --reason "<text>" [--operator NAME] [--yes]`
+- `--delta -10` 처럼 음수를 그대로 쓸 수 있다.
+- delta 는 0 이 아닌 ±100,000 이내 정수, 사유는 1~200자다. 탈퇴한 subject 는 거부한다.
+- 원장 `adjustment` 행(`source_type=operator`, `created_by=operator`, `note`=사유)과 감사 `points.adjusted` 를 남긴다.
+
+요청 기록
+- `/api/v1/*` 라우트를 `withUsage` 로 감싸서, 응답 뒤(`after()`)에 1건씩 upsert 한다.
+- 호출자는 Poppy 요청 검증이 끝날 때 기록해 둔다(`src/server/ops/caller.ts`).
+- 기록에 실패해도 요청은 실패시키지 않고 경고 로그만 남긴다.
 
 로그 (NFR-OPS-02): 영어, `[subsystem]` 태그, 구조화 필드. 예:
 
@@ -1896,6 +1993,30 @@ Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인
 | 실연동 1회 | 완료 (2026-12-21). `pnpm live:execute` (`test/live/p4-execute.ts`): 서비스 코드 경로(`joinQuest` → PrivyExecutor → Base Sepolia RPC → receipt 검증 → 원장)로 P1 스파이크 지갑에서 `mock-swap` 대납 실행 1건이 POST 안의 대기에서 7초 만에 `confirmed`(tx `0x87b9b365…4d3562`). reference 조회가 같은 Privy 거래를 찾았고, 재요청은 같은 참여를 돌려주며 새로 보내지 않았다. 예약 0 → 지급 150, 원장 +150. DB 는 메모리 PGlite. T-02-a~c 재실행: `inspect` 의 다섯 검사(signer 연결, 정책이 정확히 우리 것, 정책 owner 가 관리 quorum, 이름, 원격 규칙 = `buildSignerPolicy()`) 모두 참. `deny` 는 허용된 요청 0건, 정책 거부 또는 컨트랙트 revert 로 모두 막혔다(`value > 0` 은 P1 과 같이 잔액 0 으로 실패, §5.3). `guard` 는 앱 시크릿만·signer 키로 정책 수정 401, owner 키만 성공 |
 | 가스 실측 | 대납 swap 1회 `actualGasUsed × effectiveGasPrice` = 370,856,700,000 wei (약 0.00000037 ETH). 사전 차단 추정치 기본값 `1e13` 은 약 27배 여유. 퀘스트 예산 0.01 ETH 는 이 가격대에서 약 27,000회 (Q-08 의 약 1,000회 기준에 충분). 가스 가격이 오르면 비례해 준다 |
 | 운영 메모 | 운영 env 에 `CRON_SECRET`(32자 이상), 웹훅을 받으려면 `PRIVY_WEBHOOK_SECRET`. 실행 의존성은 처음 쓸 때 만들므로 컨트랙트 주소·signer 키가 없어도 다른 화면은 뜬다 |
+
+**P5 진행 상황 (2026-12-21 완료)**
+
+| 항목 | 상태 |
+|---|---|
+| 데이터 모델 | 마이그레이션 `0006_referrals_withdrawal_ops` 를 추가했다: `referrals`(source 포함), `privy_cleanup_queue`, `api_usage_hourly`. **Neon 운영 브랜치에는 아직 적용하지 않았다** |
+| 화면 (§8.1) | 완료. 모두 ko/en 이다. 홈(시작 프롬프트, 퀘스트 목록, 추천·탈퇴 알림), `/quests/{id}`(상세, 내 상태, 참여 버튼), `/me`(추천 코드·링크·프롬프트와 복사, 포인트 이력, 처리 중이면 5초 자동 갱신), `/me/settings`(내보내기, 탈퇴), `/leaderboard`, `/r/{code}`, 동의 화면 추천 입력칸, 헤더 리더보드 링크, 하단 고지. 영어 에이전트 안내 `/docs/agents` 는 별도 루트 레이아웃을 쓴다 |
+| 빌드 (`cacheComponents`) | `next build` 통과. 퀘스트 상세는 요청 때만 아는 `params` 를 Suspense 안에서 읽는다. 언어 버튼은 `usePathname()` 이 쓰이는 숨은 입력만 Suspense 로 감싸고, 대체값으로 현재 언어 홈 경로를 둔다 |
+| 추천 (§7.2) | 완료. 코드·링크·프롬프트, 귀속 3경로(동의 화면, `PUT /me/referrer`, 링크 쿠키), 24시간·첫 퀘스트 전·자기 코드·재가입 규칙, 확정 트랜잭션 안의 보상·무효 처리, 추천인 상한 |
+| 리더보드 (§7.3) | 완료. Next 캐시를 빼는 설계 변경이 있었다(§7.3). `GET /api/v1/leaderboard`, 웹 화면 |
+| 포인트 이력 | 완료. `GET /api/v1/me/points` (커서 20건), `/me` 이력 표 |
+| 탈퇴 (§4.4) | 완료. 이 절의 구현 메모 참고. 재가입 차단(§4.5)과 연결해 확인했다. cron 이 Privy 정리 큐를 비우고 오래된 Poppy 세션을 지운다 |
+| 지갑 내보내기 (FR-WAL-05) | Privy `useExportWallet` 을 연결했다. 테스트 모드에서는 "내보낼 수 없음" 문구가 뜬다. **실제 Privy 화면 확인은 TEE 이전(U-05) 뒤로 미룬다** |
+| OpenAPI | `/me/points`, `/me/referrer`, `/leaderboard` 와 스키마 `PointsHistory`·`SetReferrer`·`Leaderboard` 를 추가했다. 버전은 `1.0.0-p5` |
+| 운영 (§12.3) | 완료. `quests:sync`, `ops:report`, `points:adjust`, 요청 기록 `api_usage_hourly` |
+| 테스트로 찾아 고친 것 | 전역 가스 예산이 2^53 을 넘으면 무시되던 버그를 고쳤다(§9.2 `settings`, P4 부터 있었다). E2E 는 계정 생성 IP 한도(하루 3) 때문에 사람마다 다른 `X-Forwarded-For` 를 쓴다 |
+| 레벨 1 테스트 | 새 파일: `test/integration/{referrals,withdraw,usage,ops}.test.ts`, `test/unit/secrets-scan.test.ts`. vitest 418개 통과 |
+| 레벨 2 (§8.5) | `test/e2e/browser-agent.spec.ts` 는 `getByRole`·`getByText` 만 쓴다. 두 흐름을 확인한다. Playwright 6개 통과 (기존 4개 포함) |
+| 레벨 2 흐름 1 | 추천 링크 → 웹 가입 → 홈에서 퀘스트 상세로 → 참여 → 결과·포인트·이력 → 추천인 보상 1회 → 리더보드 |
+| 레벨 2 흐름 2 | 설정 → 확인 문구가 틀리면 거부 → 탈퇴 → 로그아웃 → 같은 계정으로 재가입하면 0점 |
+| 뒤집기 확인 | 새 검증 로직 43곳을 하나씩 뒤집었고, 모두 테스트가 실패했다 |
+| 뒤집기에서 처음 살아남은 곳 | 7곳은 앞단 검사나 DB 제약에 가려져 있었다. 직접 호출 테스트, 0점 사용자 테스트, 오류 메시지 확인, diff 단계 검증, 기간 밖 데이터, 변경 없는 재실행 테스트를 더해 모두 잡았다 |
+| 뒤집기에서 살아남았던 7곳 | `settleReferral` 의 완료 퀘스트 확인, 리더보드 `HAVING sum > 0`, 포인트 조정의 0·정수 검사, `quests:sync` 의 변경 없음 생략과 diff 단계 정의 검증, `ops:report` 추천 기간 필터 |
+| 남은 일 | 0006 Neon 적용(사용자 지시 시). 실제 Privy 가입·내보내기·signer 해제 확인(U-05). 설정 파일의 퀘스트 4종은 아직 `draft` 이고 공개 시 `quests:sync` 로 `active` 로 바꾼다(P6) |
 
 ---
 

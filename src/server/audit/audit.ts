@@ -3,7 +3,7 @@ import 'server-only'
 import { z } from 'zod'
 
 import type { Db } from '@/server/db/client'
-import { AUDIT_EVENT_TYPES, auditEvents, SIGNER_STATES } from '@/server/db/schema'
+import { AUDIT_EVENT_TYPES, auditEvents, REFERRAL_SOURCES, REFERRAL_VOID_REASONS, SIGNER_STATES } from '@/server/db/schema'
 import { SCOPES } from '@/server/oauth/scopes'
 
 // Audit trail (NFR-SEC-06, design §11.4). Metadata is limited per event to IDs, states, scope lists,
@@ -29,9 +29,9 @@ export const AUDIT_METADATA = {
   'quest.participation_failed': z.strictObject({ questId: z.string(), failureCode: z.string() }),
   'points.credited': z.strictObject({ delta: z.number().int(), reason: z.string(), questId: z.string().optional() }),
   'points.adjusted': z.strictObject({ delta: z.number().int() }),
-  'referral.attributed': z.strictObject({ referralId: z.uuid() }),
+  'referral.attributed': z.strictObject({ referralId: z.uuid(), source: z.enum(REFERRAL_SOURCES) }),
   'referral.rewarded': z.strictObject({ referralId: z.uuid() }),
-  'referral.voided': z.strictObject({ referralId: z.uuid(), reason: z.string() }),
+  'referral.voided': z.strictObject({ referralId: z.uuid(), reason: z.enum(REFERRAL_VOID_REASONS) }),
   'quest.updated': z.strictObject({ questId: z.string() }),
   'quest.paused': z.strictObject({ questId: z.string(), reason: z.string() }),
   'account.withdrawn': z.strictObject({}),

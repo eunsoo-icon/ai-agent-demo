@@ -4,15 +4,16 @@ import { z } from 'zod'
 
 import { ERROR_STATUS } from '@/server/http/errors'
 import { SCOPE_DESCRIPTIONS } from '@/server/oauth/scopes'
+import { LeaderboardSchema, PointsHistorySchema } from '@/server/points/service'
 import { ParticipationListSchema, ParticipationSchema } from '@/server/quests/participation'
 import { QuestSchema } from '@/server/quests/service'
 
-import { MeSchema } from './me'
+import { MeSchema, SetReferrerSchema } from './me'
 
 // OpenAPI 3.1 for the agent API, generated from the same zod schemas the handlers use
 // (FR-INT-03; design §10.1). English only (D-02). P3 adds the oauth2 security scheme, whose scope
 // texts are the poppy.json auth.scopes texts (spec §4.7), and the account endpoint. P4 adds joining a
-// quest and reading participations.
+// quest and reading participations. P5 adds point history, setting a referrer and the leaderboard.
 
 const QuestListSchema = z.object({ quests: z.array(QuestSchema) })
 
@@ -32,6 +33,9 @@ function components() {
   registry.add(MeSchema, { id: 'Me' })
   registry.add(ParticipationSchema, { id: 'Participation' })
   registry.add(ParticipationListSchema, { id: 'ParticipationList' })
+  registry.add(PointsHistorySchema, { id: 'PointsHistory' })
+  registry.add(SetReferrerSchema, { id: 'SetReferrer' })
+  registry.add(LeaderboardSchema, { id: 'Leaderboard' })
   const { schemas } = z.toJSONSchema(registry, { uri: (id) => `#/components/schemas/${id}` }) as {
     schemas: Record<string, Record<string, unknown>>
   }
@@ -73,7 +77,7 @@ export function buildOpenApi(publicOrigin: string) {
     openapi: '3.1.0',
     info: {
       title: 'agent-quest API',
-      version: '1.0.0-p4',
+      version: '1.0.0-p5',
       description: [
         'Testnet quests a personal agent can do for its user. Rewards are points for a leaderboard; points have no cash value.',
         '',
@@ -196,6 +200,63 @@ export function buildOpenApi(publicOrigin: string) {
           security: requiredScope('profile:read'),
           responses: {
             '200': { description: 'The account.', content: { 'application/json': { schema: ref('Me') } } },
+            ...authErrors,
+            ...commonErrors,
+          },
+        },
+      },
+      '/me/points': {
+        get: {
+          operationId: 'listMyPoints',
+          summary: 'My point history',
+          description: 'Every change to the point balance with its reason, newest first, 20 per page. Pass `next_cursor` back as `cursor` for the next page.',
+          parameters: [{ name: 'cursor', in: 'query', required: false, schema: { type: 'string' } }, ...poppyHeaders],
+          security: requiredScope('profile:read'),
+          responses: {
+            '200': { description: 'Point history.', content: { 'application/json': { schema: ref('PointsHistory') } } },
+            ...authErrors,
+            ...commonErrors,
+          },
+        },
+      },
+      '/me/referrer': {
+        put: {
+          operationId: 'setReferrer',
+          summary: 'Apply a friend\'s referral code',
+          description: [
+            'Once per account, within 24 hours of sign-up and before the User joins any quest other than sign-up.',
+            'The referrer gets the referral reward when the User completes their first quest.',
+            'An account made again after deleting one with the same Google account cannot be referred.',
+          ].join(' '),
+          parameters: poppyHeaders,
+          security: requiredScope('profile:write'),
+          requestBody: { required: true, content: { 'application/json': { schema: ref('SetReferrer') } } },
+          responses: {
+            '200': {
+              description: 'Applied.',
+              content: {
+                'application/json': {
+                  schema: { type: 'object', properties: { referred: { type: 'boolean', const: true } }, required: ['referred'], additionalProperties: false },
+                },
+              },
+            },
+            ...authErrors,
+            '404': errorResponse('`referral_code_not_found`.'),
+            '409': errorResponse('`referral_not_allowed`: already referred, too late, own code, or a rejoined account.'),
+            ...commonErrors,
+          },
+        },
+      },
+      '/leaderboard': {
+        get: {
+          operationId: 'getLeaderboard',
+          summary: 'Leaderboard',
+          description:
+            'Top 100 by points, shown by pseudonymous handle only. Ties go to whoever reached the score first. With a `profile:read` token, `me` has the caller\'s own place.',
+          parameters: poppyHeaders,
+          security: optionalScope('profile:read'),
+          responses: {
+            '200': { description: 'The leaderboard.', content: { 'application/json': { schema: ref('Leaderboard') } } },
             ...authErrors,
             ...commonErrors,
           },

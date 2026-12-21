@@ -25,10 +25,14 @@ export async function turnKillSwitchOn(db: Db, now: Date): Promise<void> {
 
 /** Total gas budget over every on-chain quest, in wei, or null when the operator set none. */
 export async function globalGasBudgetWei(db: Db): Promise<bigint | null> {
-  const [row] = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, 'global_gas_budget_wei')).limit(1)
-  const v = row?.value
-  // Operators store a JSON string (wei exceeds 2^53); a small whole number is accepted as well.
-  if (typeof v === 'string' && /^\d+$/.test(v)) return BigInt(v)
-  if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return BigInt(v)
-  return null
+  // Read as text in SQL: the jsonb column mapping would turn the JSON string "50000000000000000"
+  // into a JS number and lose precision past 2^53. `#>> '{}'` gives a JSON string without quotes
+  // and a JSON number as written, so both an operator's string and a plain number work.
+  const [row] = await db
+    .select({ text: sql<string | null>`${settings.value} #>> '{}'` })
+    .from(settings)
+    .where(eq(settings.key, 'global_gas_budget_wei'))
+    .limit(1)
+  const v = row?.text
+  return typeof v === 'string' && /^\d{1,40}$/.test(v) ? BigInt(v) : null
 }

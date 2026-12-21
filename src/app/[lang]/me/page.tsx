@@ -5,20 +5,26 @@ import { Suspense } from 'react'
 
 import { AuthProvider } from '@/components/auth/AuthProvider'
 import { SignOut } from '@/components/auth/SignIn'
+import { AutoRefresh } from '@/components/AutoRefresh'
+import { CopyText } from '@/components/CopyText'
 import { JoinButton } from '@/components/quests/JoinButton'
 import { getDictionary, type Dictionary } from '@/i18n/dictionary'
 import { fill } from '@/i18n/labels'
 import { isLocale, type Locale } from '@/i18n/locales'
 import { pointsBalance } from '@/server/api/me'
 import { appDeps } from '@/server/context'
+import { pointsHistory } from '@/server/points/service'
+import { referralPrompt, referralUrl } from '@/server/referrals/prompt'
+import { isReferred, referralCounts } from '@/server/referrals/service'
 import { isRetryable } from '@/server/quests/reconcile'
 import { webQuests, type WebQuest } from '@/server/quests/service'
 import { authUiConfig, currentWebSession, sessionAccount, signedInEmail } from '@/server/web/session'
 
 import { joinQuestAction } from './actions'
 
-// My account (design §8.1, §8.2): wallet, points and quests with a join button (P4). Referral and
-// history come with P5. Quest rows carry data-* state for browser-driving agents (design §8.5).
+// My account (design §8.1, §8.2): wallet, points, quests with a join button, referral code and
+// prompt, point history. Quest rows carry data-* state for browser-driving agents (design §8.5);
+// the page refreshes itself every 5 s while a quest is pending (rule 4).
 
 export default async function MePage({ params, searchParams }: PageProps<'/[lang]/me'>) {
   const { lang } = await params
@@ -41,12 +47,18 @@ async function Me({ lang, searchParams }: { lang: Locale; searchParams: PageProp
   const account = session ? await sessionAccount(session) : null
   if (!session || !account) redirect(`/${lang}/login`)
   const deps = appDeps()
-  const [email, points, quests, query] = await Promise.all([
+  const [email, points, quests, query, history, referred, counts] = await Promise.all([
     signedInEmail(session),
     pointsBalance(deps.db, account.subjectId),
     webQuests(deps.db, new Date(deps.now() * 1000), account.id),
     searchParams,
+    pointsHistory(deps.db, account.subjectId, null),
+    isReferred(deps.db, account.subjectId),
+    referralCounts(deps.db, account.subjectId),
   ])
+  const pending = quests.some((q) => q.participation?.status === 'requested' || q.participation?.status === 'submitted')
+  const questTitle = new Map(quests.map((q) => [q.quest.id, q.quest.content.title[lang]]))
+  const date = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul' })
   const result = typeof query.result === 'string' && query.result in dict.quests.result ? (query.result as keyof Dictionary['quests']['result']) : null
   return (
     <AuthProvider config={authUiConfig()}>
@@ -88,11 +100,61 @@ async function Me({ lang, searchParams }: { lang: Locale; searchParams: PageProp
           ))}
         </ul>
       </section>
-      <p className="mt-6">
+      {pending && <AutoRefresh />}
+      <section id="referral" className="mt-10 flex flex-col gap-3">
+        <h2 className="text-xl font-semibold">{dict.referral.title}</h2>
+        <p className="text-sm">{dict.referral.lead}</p>
+        <p className="text-sm">
+          {dict.referral.code}: <strong className="font-mono" data-referral-code={account.referralCode}>{account.referralCode}</strong>
+        </p>
+        <p className="text-sm">{dict.referral.prompt}</p>
+        <CopyText text={referralPrompt(lang, deps.publicOrigin, account.referralCode)} label={dict.referral.copy} copied={dict.referral.copied} testId="referral-prompt" />
+        <p className="text-sm">{dict.referral.link}</p>
+        <CopyText text={referralUrl(deps.publicOrigin, account.referralCode)} label={dict.referral.copy} copied={dict.referral.copied} testId="referral-url" />
+        <p className="text-sm text-zinc-500" data-referrals={counts.attributed} data-referrals-rewarded={counts.rewarded}>
+          {fill(fill(dict.referral.counts, String(counts.attributed)), String(counts.rewarded), '{rewarded}')}
+        </p>
+        {referred && <p className="text-sm text-zinc-500" data-referred="true">{dict.referral.referred}</p>}
+      </section>
+      <section id="history" className="mt-10">
+        <h2 className="text-xl font-semibold">{dict.history.title}</h2>
+        {history.entries.length === 0 ? (
+          <p className="mt-3 text-sm" data-status="empty">{dict.history.empty}</p>
+        ) : (
+          <table className="mt-3 w-full text-sm">
+            <thead>
+              <tr className="text-left text-zinc-500">
+                <th className="py-1 font-normal">{dict.history.when}</th>
+                <th className="py-1 font-normal">{dict.history.what}</th>
+                <th className="py-1 text-right font-normal">{dict.history.delta}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.entries.map((e) => (
+                <tr key={e.id} data-ledger-reason={e.reason} data-quest-id={e.quest_id ?? ''}>
+                  <td className="py-1">{date.format(new Date(e.created_at))}</td>
+                  <td className="py-1">
+                    {dict.history.reasons[e.reason]}
+                    {e.quest_id && e.reason === 'quest_reward' ? ` · ${questTitle.get(e.quest_id) ?? e.quest_id}` : ''}
+                  </td>
+                  <td className="py-1 text-right font-mono">{e.delta > 0 ? `+${e.delta}` : e.delta}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+      <nav className="mt-10 flex flex-wrap gap-4 text-sm">
         <Link href={`/${lang}/me/agents`} className="underline">
           {dict.me.agents}
         </Link>
-      </p>
+        <Link href={`/${lang}/leaderboard`} className="underline">
+          {dict.nav.leaderboard}
+        </Link>
+        <Link href={`/${lang}/me/settings`} className="underline">
+          {dict.me.settings}
+        </Link>
+      </nav>
     </AuthProvider>
   )
 }

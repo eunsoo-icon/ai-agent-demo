@@ -35,11 +35,15 @@ export default async function RootLayout({ children, params }: LayoutProps<'/[la
             agent-quest
           </Link>
           <nav className="flex items-center gap-4 text-sm">
+            <Link href={`/${lang}/leaderboard`}>{dict.nav.leaderboard}</Link>
             <Link href={`/${lang}/me`}>{dict.nav.me}</Link>
             <LanguageSwitcher current={lang} label={dict.nav.language} />
           </nav>
         </header>
         {children}
+        <footer className="mx-auto mt-auto w-full max-w-2xl px-6 py-6 text-xs text-zinc-500">
+          {dict.me.pointsNote} · <Link href="/docs/agents">For agents</Link>
+        </footer>
       </body>
     </html>
   )

@@ -64,6 +64,20 @@ const QUESTS: QuestDefinition[] = [
     title: { ko: '모의 스왑', en: 'Mock swap' },
     description: { ko: '모의 DEX 에서 스왑합니다.', en: 'Swap on the mock DEX.' },
   },
+  {
+    id: 'referral',
+    kind: 'referral',
+    status: 'active',
+    startsAt: '2025-01-01T00:00:00Z',
+    endsAt: null,
+    rewardPoints: 50,
+    rewardCapPoints: 50_000,
+    template: null,
+    gasBudgetWei: '0',
+    title: { ko: '친구 추천', en: 'Invite a friend' },
+    description: { ko: '친구가 내 코드로 가입해 첫 퀘스트를 완료합니다.', en: 'A friend signs up with your code and completes a quest.' },
+    referral: { maxRewardedPerReferrer: 10 },
+  },
 ]
 
 const FOUNDRY = `${homedir()}/.foundry/bin/`
