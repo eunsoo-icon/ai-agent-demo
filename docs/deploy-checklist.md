@@ -10,7 +10,7 @@
 
 ## 0. 시작 조건
 
-- [ ] Privy 앱의 지갑 실행 방식이 TEE 로 바뀌었다 (설계서 §5.5, U-05). 그전에도 1~4 단계는 할 수 있다. 다만 가입은 `wallet_not_ready` 로 막히므로 배포 사실을 알리지 않는다.
+- [ ] Privy 앱의 지갑 실행 방식이 TEE 로 바뀌었다 (설계서 §5.5, U-05). 그전에도 1~4절과 5절의 "Vercel 준비"는 할 수 있다. 이 작업들은 아무것도 공개하지 않는다. 공개는 첫 태그를 push 할 때다. TEE 전에 공개 배포를 하더라도 가입은 `wallet_not_ready` 로 막히므로 배포 사실을 알리지 않는다.
 - [ ] `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e` 가 통과한다.
 - [ ] `PUBLIC_ORIGIN=https://<domain> pnpm build` 가 로컬에서 성공한다.
 
@@ -68,7 +68,7 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 | `PRIVY_APP_SECRET` | `.env.local` 의 값 | 예 |
 | `PRIVY_SIGNER_ID`, `PRIVY_POLICY_ID` | `.env.local` 의 값 | |
 | `PRIVY_AUTHORIZATION_PRIVATE_KEY` | `.env.local` 의 값 | 예 |
-| `PRIVY_WEBHOOK_SECRET` | 6단계에서 Privy 가 발급하는 값 | 예 |
+| `PRIVY_WEBHOOK_SECRET` | 6절에서 Privy 가 발급하는 값 | 예 |
 | `CHAIN_ID` | `84532` | |
 | `RPC_URL` | `https://sepolia.base.org` 또는 키가 있는 RPC | 키가 있으면 예 |
 | `RPC_URL_FALLBACK` | 선택 | 키가 있으면 예 |
@@ -96,23 +96,46 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 - [ ] Google 로그인이 켜져 있다.
 - [ ] (TEE 이후) 앱의 지갑 실행 방식이 TEE 다.
 
-## 5. 배포와 첫 확인 (TEE 와 무관)
+## 5. Vercel 준비와 첫 배포 (TEE 와 무관)
 
-1. [ ] Vercel 에서 Git 저장소 연결 없이 빈 프로젝트를 만든다. 둘 중 한 방법을 쓴다.
-   - 대시보드: Add New → Project
-   - 로컬: 저장소 루트에서 `vercel link` 를 실행해 새 프로젝트를 만든다. `.vercel/` 은 git 에서 제외돼 있다.
-   - 프로젝트 이름은 1단계에서 정한 값이다. Framework 는 Next.js 로 둔다.
-2. [ ] 3단계의 환경변수를 Production 에 넣는다.
-3. [ ] GitHub 저장소 Settings → Environments 에서 `production` 환경을 만들고 다음을 넣는다.
+### Vercel 준비 (아무것도 공개되지 않는다)
+
+이 머신에서는 WARP 때문에 CLI 를 쓰기 전에 `export NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem"` 을 설정한다. Vercel CLI 69.6.1(워크플로와 같은 버전)은 nvm 의 Node 22 에 전역으로 설치돼 있다. 그래서 `nvm use 22` 를 한 뒤 `vercel` 로 쓴다.
+
+1. [x] Vercel 에 가입한다(vercel.com). 계정은 `eunsoopark-6752`, 개인 팀은 `spcy` 다(2026-12-21).
+   - 플랜은 Hobby(무료, 개인·비상업)다(설계서 §12.6).
+   - GitHub 계정으로 가입해도 된다. 다만 Vercel GitHub 앱 설치나 저장소 가져오기 안내가 나오면 건너뛴다. 저장소는 Vercel 에 연결하지 않는다.
+2. [x] `vercel login`: 브라우저로 인증한다. 사람이 직접 한다. Vercel MCP(Claude Code 플러그인)도 인증했다(2026-12-21).
+3. [ ] 저장소 루트에서 `vercel link` 를 실행해 새 프로젝트를 만든다. 배포는 일어나지 않는다.
+   - Set up: Yes
+   - Scope: `spcy` (개인 팀)
+   - Link to existing project: No
+   - Project name: 1절에서 정한 값. `<이름>.vercel.app` 이 곧 `<domain>` 이다. 그 주소를 이미 다른 사람이 쓰고 있으면 Vercel 이 뒤에 접미사를 붙인다. 그래서 정하기 전에 `curl -sI https://<이름>.vercel.app` 이 `404`(`x-vercel-error: DEPLOYMENT_NOT_FOUND`)인지 본다.
+   - Code directory: `./`
+   - 감지된 설정(Next.js, pnpm): 바꾸지 않는다.
+   - Git 저장소를 연결할지 물으면: No
+   - 끝나면 `.vercel/project.json` 에 `orgId`, `projectId` 가 생긴다. `.vercel/` 은 git 에서 제외돼 있다.
+4. [ ] 대시보드에서 프로젝트를 확인한다.
+   - Settings → Git 에 연결된 저장소가 없다.
+   - 함수 지역(`sin1`)과 Node 22 는 `vercel.json`, `package.json` 으로 정해지므로 대시보드에서 따로 바꾸지 않는다.
+5. [ ] 3절의 환경변수를 Settings → Environment Variables 의 Production 에 넣는다.
+6. [ ] Vercel Account Settings → Tokens 에서 `VERCEL_TOKEN` 을 만든다.
+   - 범위는 `spcy` 팀, 만료일은 정해 둔다.
+   - 토큰은 만든 화면에서 GitHub 로 바로 옮기고 다른 곳에 남기지 않는다.
+7. [ ] GitHub 저장소 Settings → Environments 에서 `production` 환경을 만들고 다음을 넣는다.
    - Secrets
-     - `VERCEL_TOKEN`: Vercel Account Settings → Tokens 에서 만든다. 범위는 이 프로젝트의 팀(개인 계정)으로, 만료일은 정해 둔다.
-     - `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`: 프로젝트 Settings → General, 또는 `vercel link` 후 `.vercel/project.json`.
+     - `VERCEL_TOKEN`: 6에서 만든 값
+     - `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`: `.vercel/project.json` 의 `orgId`, `projectId`
    - Variables
      - `PRODUCTION_ORIGIN`: `https://<domain>` (스모크 체크용)
    - 원하면 Required reviewers 를 켠다. 그러면 태그를 push 해도 승인해야 배포된다.
-4. [ ] 첫 릴리스: `main` 이 push 된 상태에서 `git tag -a v0.6.0 -m "..." && git push origin v0.6.0`.
-5. [ ] Actions 의 `release` 실행이 성공한다. Step summary 에 배포 URL 과 `poppy.json ok` 가 있다.
-6. [ ] Vercel 의 빌드 로그와 함수 로그에 `Invalid environment` 가 없다.
+
+### 첫 릴리스와 확인 (여기서부터 공개된다)
+
+8. [ ] 첫 릴리스: `main` 이 push 된 상태에서 `git tag -a v0.6.0 -m "..." && git push origin v0.6.0`.
+9. [ ] Actions 의 `release` 실행이 성공한다. Step summary 에 배포 URL 과 `poppy.json ok` 가 있다.
+10. [ ] Vercel 의 빌드 로그와 함수 로그에 `Invalid environment` 가 없다.
+11. [ ] Settings → Domains 의 운영 도메인이 `<domain>`(= `PUBLIC_ORIGIN` 의 호스트)과 같다. 다르면 `PUBLIC_ORIGIN` 과 `PRODUCTION_ORIGIN` 을 실제 도메인으로 고치고 Redeploy 한다. 첫 배포는 알리지 않았고 연결된 에이전트도 없으므로 이 시점의 변경은 문제없다.
 - [ ] `curl -s https://<domain>/.well-known/poppy.json`: 200 이고 `organization.domain` 이 `<domain>` 이다.
 - [ ] `https://<domain>/ko/login` 에 Google 로그인이 보이고 "테스트 사용자로 로그인" 버튼은 없다. 운영에서 가짜 모드가 거부되는지 확인하는 항목이다 (T-03-b).
 - [ ] cron 인증: 아래 두 요청의 결과가 각각 200, 401 이다. Vercel 프로젝트의 Cron Jobs 탭에도 등록돼 있다.
@@ -140,7 +163,7 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 1. [ ] Privy 대시보드 Webhooks 에 URL `https://<domain>/api/webhooks/privy` 를 등록한다. 받을 이벤트는 `transaction.confirmed`, `transaction.failed`, `transaction.execution_reverted` 다.
 2. [ ] 발급된 서명 비밀값을 Vercel `PRIVY_WEBHOOK_SECRET` 에 넣고 최신 운영 배포를 Redeploy 한다.
 3. [ ] 신호 확인: 스파이크 지갑으로 대납 거래를 보낸다(`pnpm spike:privy allow`, 허용 케이스 3건). **Base Sepolia 거래가 실제로 나가므로 실행 전에 확인을 받는다.**
-4. [ ] Privy 대시보드의 전송 기록이 200 이면 통과다. 서명 검증에 실패하면 401 과 함께 함수 로그에 `webhook rejected` 가 남는다. 이 거래는 참여와 연결돼 있지 않아 본문이 `ignored` 로 끝나는 것이 정상이다. 참여와 연결된 수신은 7단계의 레벨 3 실행에서 함께 확인한다 (`webhook_events` 행).
+4. [ ] Privy 대시보드의 전송 기록이 200 이면 통과다. 서명 검증에 실패하면 401 과 함께 함수 로그에 `webhook rejected` 가 남는다. 이 거래는 참여와 연결돼 있지 않아 본문이 `ignored` 로 끝나는 것이 정상이다. 참여와 연결된 수신은 7절의 레벨 3 실행에서 함께 확인한다 (`webhook_events` 행).
 5. [ ] (실수신이 안 될 때만) GitHub Actions 로 10분마다 `/api/cron/reconcile` 을 부르는 워크플로를 추가한다(U-07 대안). `CRON_SECRET` 은 `production` 환경 Secrets 에 넣는다.
 
 ## 7. TEE 이후
@@ -173,6 +196,6 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
   INSERT INTO settings (key, value) VALUES ('execution_kill_switch', 'true')
   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
   ```
-- **배포 되돌리기**: 급하면 Vercel 의 Instant Rollback 으로 이전 배포로 돌린다. 롤백한 동안에는 새 운영 배포가 자동으로 승격되지 않는다. 그래서 고친 릴리스를 낸 뒤 대시보드에서 그 배포를 승격한다. 급하지 않으면 `git revert` 를 `main` 에 push 하고 다음 패치 태그를 단다. 이미 적용한 DB 마이그레이션은 되돌리지 않는다.
+- **배포 되돌리기**: 급하면 Vercel 의 Instant Rollback(`vercel rollback`)으로 되돌린다. Hobby 는 바로 이전 운영 배포로만 되돌릴 수 있다. 롤백한 동안에는 새 운영 배포가 운영 도메인에 자동으로 연결되지 않는다. 그래서 고친 릴리스를 낸 뒤 `vercel promote <배포 URL 또는 ID>` 로 승격해 롤백을 푼다. 급하지 않으면 `git revert` 를 `main` 에 push 하고 다음 패치 태그를 단다. 이미 적용한 DB 마이그레이션은 되돌리지 않는다.
 - **토큰 관리**: `VERCEL_TOKEN` 은 만료 전에 새로 만들어 GitHub Secret 을 바꾼다. 노출이 의심되면 Vercel 에서 바로 지운다. 지워도 이미 배포된 서비스에는 영향이 없다.
 - **비밀값 노출이 의심될 때**: 설계서 §12.5 의 순서를 따른다.
