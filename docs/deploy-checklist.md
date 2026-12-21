@@ -106,18 +106,12 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
    - 플랜은 Hobby(무료, 개인·비상업)다(설계서 §12.6).
    - GitHub 계정으로 가입해도 된다. 다만 Vercel GitHub 앱 설치나 저장소 가져오기 안내가 나오면 건너뛴다. 저장소는 Vercel 에 연결하지 않는다.
 2. [x] `vercel login`: 브라우저로 인증한다. 사람이 직접 한다. Vercel MCP(Claude Code 플러그인)도 인증했다(2026-12-21).
-3. [ ] 저장소 루트에서 `vercel link` 를 실행해 새 프로젝트를 만든다. 배포는 일어나지 않는다.
-   - Set up: Yes
-   - Scope: `spcy` (개인 팀)
-   - Link to existing project: No
-   - Project name: 1절에서 정한 값. `<이름>.vercel.app` 이 곧 `<domain>` 이다. 그 주소를 이미 다른 사람이 쓰고 있으면 Vercel 이 뒤에 접미사를 붙인다. 그래서 정하기 전에 `curl -sI https://<이름>.vercel.app` 이 `404`(`x-vercel-error: DEPLOYMENT_NOT_FOUND`)인지 본다.
-   - Code directory: `./`
-   - 감지된 설정(Next.js, pnpm): 바꾸지 않는다.
-   - Git 저장소를 연결할지 물으면: No
-   - 끝나면 `.vercel/project.json` 에 `orgId`, `projectId` 가 생긴다. `.vercel/` 은 git 에서 제외돼 있다.
-4. [ ] 대시보드에서 프로젝트를 확인한다.
-   - Settings → Git 에 연결된 저장소가 없다.
-   - 함수 지역(`sin1`)과 Node 22 는 `vercel.json`, `package.json` 으로 정해지므로 대시보드에서 따로 바꾸지 않는다.
+3. [x] 프로젝트 `agent-quest` 를 만들었다(2026-12-21, Vercel MCP `create_project`, `spcy` 팀).
+   - 설정: Next.js, Node 22.x, Preview 배포 끔, Git 연결 없음. `vercel link --yes` 는 감지한 Git 저장소를 자동으로 연결할 수 있어서 쓰지 않았다.
+   - 만들기 전에 `agent-quest.vercel.app` 이 `404 DEPLOYMENT_NOT_FOUND` 인 것을 확인했다. `<domain>` 은 `agent-quest.vercel.app` 이다. 실제 도메인은 첫 배포 때 정해지므로 11번에서 다시 확인한다.
+   - 로컬 연결: `.vercel/project.json` 에 `projectId`, `orgId` 가 있다(git 제외).
+4. [x] `vercel project inspect agent-quest` 로 확인했다: Git Repository 연결 없음, Framework Next.js, Node 22.x.
+   - Deployment Protection(Vercel Authentication)이 기본으로 켜져 있다(`all_except_custom_domains`). 개별 배포 URL 은 보호된다. 운영 도메인이 인증 없이 열리는지는 9번의 스모크 체크가 확인한다. 401 로 실패하면 운영 도메인이 보호 대상에 들어간 것이니 보호 범위를 조정한다.
 5. [ ] 3절의 환경변수를 Settings → Environment Variables 의 Production 에 넣는다.
 6. [ ] Vercel Account Settings → Tokens 에서 `VERCEL_TOKEN` 을 만든다.
    - 범위는 `spcy` 팀, 만료일은 정해 둔다.
