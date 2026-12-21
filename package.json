@@ -15,6 +15,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "spike:privy": "tsx test/live/spike/privy-spike.ts",
+    "live:execute": "tsx --conditions=react-server test/live/p4-execute.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

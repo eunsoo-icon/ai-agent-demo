@@ -78,5 +78,42 @@
     "never": "not used yet",
     "confirm": "Once disconnected, this agent cannot use your account until it signs in again",
     "disconnect": "Disconnect"
+  },
+  "quests": {
+    "title": "Quests",
+    "reward": "{name} points",
+    "join": "Join",
+    "retry": "Try again",
+    "joining": "Working…",
+    "tx": "View transaction",
+    "status": {
+      "not_joined": "Not joined",
+      "requested": "Requested",
+      "submitted": "Confirming on chain",
+      "confirmed": "Done",
+      "failed": "Failed"
+    },
+    "unavailable": {
+      "not_started": "Not started yet",
+      "ended": "Ended",
+      "paused": "Paused",
+      "cap_reached": "Rewards used up",
+      "gas_budget_exhausted": "Gas budget used up",
+      "already_completed": "Done",
+      "wallet_not_ready": "Wallet not ready"
+    },
+    "result": {
+      "confirmed": "Quest done.",
+      "pending": "Waiting for the chain. Refresh in a moment.",
+      "failed": "It did not run. A button appears when you can try again.",
+      "quest_not_active": "This quest cannot be joined now.",
+      "quest_cap_reached": "This quest has given out all its points.",
+      "gas_budget_exhausted": "This quest has used its gas budget.",
+      "wallet_not_ready": "Your wallet does not have the agent-quest signer. Agree to the delegation again on the sign-in page.",
+      "attempts_exhausted": "All attempts for this quest are used.",
+      "rate_limited": "Too many requests. Try again in a moment.",
+      "temporarily_unavailable": "The wallet service is not answering. Try again in a moment.",
+      "error": "Something went wrong. Try again in a moment."
+    }
   }
 }

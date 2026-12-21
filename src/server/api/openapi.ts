@@ -4,13 +4,15 @@ import { z } from 'zod'
 
 import { ERROR_STATUS } from '@/server/http/errors'
 import { SCOPE_DESCRIPTIONS } from '@/server/oauth/scopes'
+import { ParticipationListSchema, ParticipationSchema } from '@/server/quests/participation'
 import { QuestSchema } from '@/server/quests/service'
 
 import { MeSchema } from './me'
 
 // OpenAPI 3.1 for the agent API, generated from the same zod schemas the handlers use
 // (FR-INT-03; design §10.1). English only (D-02). P3 adds the oauth2 security scheme, whose scope
-// texts are the poppy.json auth.scopes texts (spec §4.7), and the account endpoint.
+// texts are the poppy.json auth.scopes texts (spec §4.7), and the account endpoint. P4 adds joining a
+// quest and reading participations.
 
 const QuestListSchema = z.object({ quests: z.array(QuestSchema) })
 
@@ -28,6 +30,8 @@ function components() {
   registry.add(QuestListSchema, { id: 'QuestList' })
   registry.add(ErrorSchema, { id: 'Error' })
   registry.add(MeSchema, { id: 'Me' })
+  registry.add(ParticipationSchema, { id: 'Participation' })
+  registry.add(ParticipationListSchema, { id: 'ParticipationList' })
   const { schemas } = z.toJSONSchema(registry, { uri: (id) => `#/components/schemas/${id}` }) as {
     schemas: Record<string, Record<string, unknown>>
   }
@@ -69,7 +73,7 @@ export function buildOpenApi(publicOrigin: string) {
     openapi: '3.1.0',
     info: {
       title: 'agent-quest API',
-      version: '1.0.0-p3',
+      version: '1.0.0-p4',
       description: [
         'Testnet quests a personal agent can do for its user. Rewards are points for a leaderboard; points have no cash value.',
         '',
@@ -79,7 +83,7 @@ export function buildOpenApi(publicOrigin: string) {
         '',
         'Signed-in requests also carry `Authorization: Bearer <access_token>` from Direct Sign-In (see `poppyOAuth`).',
         'Errors are `{ "error": "<code>", "error_description": "..." }`. Responses with 429 or 503 include `Retry-After` in seconds.',
-        'The service does not read an `Idempotency-Key` header: joining a quest (coming with sign-in) is idempotent by account and quest.',
+        'The service does not read an `Idempotency-Key` header: joining a quest is idempotent by account and quest, so sending the same POST again is always safe.',
       ].join('\n'),
     },
     servers: [{ url: `${new URL(publicOrigin).origin}/api/v1` }],
@@ -109,6 +113,76 @@ export function buildOpenApi(publicOrigin: string) {
             '200': { description: 'The quest.', content: { 'application/json': { schema: ref('Quest') } } },
             ...authErrors,
             '404': errorResponse('`quest_not_found`.'),
+            ...commonErrors,
+          },
+        },
+      },
+      '/quests/{questId}/participations': {
+        post: {
+          operationId: 'joinQuest',
+          summary: 'Join a quest',
+          description: [
+            'Runs the quest for the signed-in User: a fixed transaction from their wallet on Base Sepolia, gas paid by the service.',
+            'The body must be empty or `{}`; nothing in the request shapes the transaction.',
+            'Idempotent per account and quest: sending it again returns the same participation. When the last attempt failed and',
+            '`failure.retryable` is true, it starts the next attempt. Waits up to about 15 seconds for the chain.',
+            'Referral rewards are given automatically and cannot be joined.',
+          ].join(' '),
+          parameters: [{ name: 'questId', in: 'path', required: true, schema: { type: 'string' } }, ...poppyHeaders],
+          security: requiredScope('quests:execute'),
+          requestBody: {
+            required: false,
+            content: { 'application/json': { schema: { type: 'object', additionalProperties: false, maxProperties: 0 } } },
+          },
+          responses: {
+            '200': { description: 'Finished: `confirmed` (points credited) or `failed`.', content: { 'application/json': { schema: ref('Participation') } } },
+            '202': {
+              description: 'Still running (`requested` or `submitted`). Poll `Location` after `poll_after_seconds`.',
+              headers: { Location: { schema: { type: 'string' } } },
+              content: { 'application/json': { schema: ref('Participation') } },
+            },
+            ...authErrors,
+            '404': errorResponse('`quest_not_found`.'),
+            '409': errorResponse(
+              '`quest_not_active`, `quest_cap_reached`, `gas_budget_exhausted`, `wallet_not_ready` (the User must agree to the delegation again on the web) or `attempts_exhausted`.',
+            ),
+            ...commonErrors,
+            '503': {
+              ...errorResponse('`temporarily_unavailable`: the wallet provider or chain is not answering. Send the same POST again after `Retry-After`.'),
+              headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } },
+            },
+          },
+        },
+      },
+      '/participations/{participationId}': {
+        get: {
+          operationId: 'getParticipation',
+          summary: 'Get one participation',
+          description: 'Checks the chain again first when the participation is still running.',
+          parameters: [{ name: 'participationId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }, ...poppyHeaders],
+          security: requiredScope('quests:read'),
+          responses: {
+            '200': { description: 'The participation.', content: { 'application/json': { schema: ref('Participation') } } },
+            ...authErrors,
+            '404': errorResponse('`participation_not_found`.'),
+            ...commonErrors,
+          },
+        },
+      },
+      '/me/participations': {
+        get: {
+          operationId: 'listMyParticipations',
+          summary: 'My participations',
+          description: 'Newest first, 20 per page. Pass `next_cursor` back as `cursor` for the next page.',
+          parameters: [
+            { name: 'status', in: 'query', required: false, schema: { type: 'string', enum: ['requested', 'submitted', 'confirmed', 'failed'] } },
+            { name: 'cursor', in: 'query', required: false, schema: { type: 'string' } },
+            ...poppyHeaders,
+          ],
+          security: requiredScope('quests:read'),
+          responses: {
+            '200': { description: 'Participations.', content: { 'application/json': { schema: ref('ParticipationList') } } },
+            ...authErrors,
             ...commonErrors,
           },
         },

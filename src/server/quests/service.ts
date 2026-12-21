@@ -113,3 +113,20 @@ export async function getQuest(db: Db, id: string, now: Date, accountId?: string
   const mine = accountId ? await statusesFor(db, accountId, [id]) : undefined
   return toQuestDto(rows[0], now, mine ? (mine.get(id) ?? 'not_joined') : undefined)
 }
+
+export interface WebQuest {
+  quest: QuestRow
+  reason: QuestDto['unavailable_reason']
+  participation: typeof participations.$inferSelect | null
+}
+
+/** Published quests with this account's participation, for the web page (design §8.1 /me). */
+export async function webQuests(db: Db, now: Date, accountId: string): Promise<WebQuest[]> {
+  const rows = await db.select().from(quests).where(ne(quests.status, 'draft')).orderBy(asc(quests.startsAt), asc(quests.id))
+  const mine = await db.select().from(participations).where(eq(participations.accountId, accountId))
+  return rows.map((q) => ({
+    quest: q,
+    reason: unavailableReason(q, now),
+    participation: mine.find((p) => p.questId === q.id) ?? null,
+  }))
+}

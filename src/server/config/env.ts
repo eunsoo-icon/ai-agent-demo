@@ -93,6 +93,8 @@ const schema = z.object({
 
   CRON_SECRET: z.string().min(32).optional(),
   PRIVY_SIGNER_ROTATION_PUBLIC_KEY: nonEmpty.optional(),
+  // Test mode only (refused in production above): local Anvil chain for level-2 runs (design §13.1).
+  ANVIL_RPC_URL: z.string().url().optional(),
   // Test mode only (refused in production above): fake sign-in and fake wallet (design §13.1).
   AUTH_PROVIDER: z.enum(['privy', 'fake']).default('privy'),
   WALLET_PROVIDER: z.enum(['privy', 'fake']).default('privy'),

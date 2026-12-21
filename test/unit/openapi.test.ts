@@ -31,8 +31,23 @@ describe('buildOpenApi', () => {
     expect(spec.servers).toEqual([{ url: 'https://quest.example/api/v1' }])
   })
 
-  it('documents the quest and account endpoints', () => {
-    expect(Object.keys(spec.paths).sort()).toEqual(['/me', '/quests', '/quests/{questId}'])
+  it('documents the quest, participation and account endpoints', () => {
+    expect(Object.keys(spec.paths).sort()).toEqual([
+      '/me',
+      '/me/participations',
+      '/participations/{participationId}',
+      '/quests',
+      '/quests/{questId}',
+      '/quests/{questId}/participations',
+    ])
+  })
+
+  it('documents joining as scope quests:execute with an empty body and the running/finished split', () => {
+    const op = spec.paths['/quests/{questId}/participations'].post
+    expect(op.security).toEqual([{ poppyOAuth: ['quests:execute'] }])
+    expect(op.requestBody.content['application/json'].schema).toEqual({ type: 'object', additionalProperties: false, maxProperties: 0 })
+    expect(Object.keys(op.responses)).toEqual(expect.arrayContaining(['200', '202', '409', '503']))
+    expect(spec.components.schemas.Participation).toBeDefined()
   })
 
   it('has the poppyOAuth scheme with the same scope texts as poppy.json (spec §4.7)', () => {

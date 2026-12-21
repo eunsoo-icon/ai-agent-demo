@@ -830,6 +830,7 @@ stateDiagram-v2
 | `failed` | `failed` | 실행되지 않았거나 실패했다. `failure.retryable` 로 재시도 가능 여부를 준다 |
 
 - 내부 필드 `submit_started_at` 은 Privy 호출 중 함수가 죽은 경우를 가린다. `requested` 인데 이 값이 2분 넘게 지났으면, 다시 제출하기 전에 현재 시도의 `reference_id`(§6.4)로 Privy 거래를 찾는다 (`GET /v1/transactions?reference_id=`, Node SDK 에 없어 fetch 로 부른다). 찾으면 `submitted` 로 옮기고, 없으면 **같은 키와 같은 reference_id 로** 다시 제출한다. Privy 가 먼저 요청을 받았다면 같은 거래가 재생되거나 reference 중복 400 이 오므로 두 번 실행되지 않는다.
+- **구현 (P4)**: 리스는 `UPDATE … SET submit_started_at = now WHERE status·attempt 가 같고 (submit_started_at IS NULL OR < now − 2분)` 으로 잡는다. 오래된 사본을 든 호출자도 리스 안에서는 다시 보내지 못한다. 첫 제출이 5xx·타임아웃이면 `503 Retry-After: 120` 으로 답하고 키를 유지한다. 리스가 지난 뒤 조회에서 거래가 없어 같은 키로 다시 보냈는데 또 5xx 면, Privy 가 그 키에 5xx 를 재생하므로 attempt 를 올리고 리스를 비운다(§6.4 (5)). 키 순서는 `id:1, id:1, id:2` 다. 다시 보내거나 찾아서 `submitted` 가 되면 같은 호출 안에서 체인 확인까지 이어서 한다. `requested` 가 24시간 넘으면 `expired` 로 실패 처리한다.
 - 실패 사유 코드: `policy_denied`(재시도 불가), `simulation_failed`, `reverted`, `provider_error`, `expired`, `attempts_exhausted`. 메시지는 영어로 준다.
 - 실패 시 보상 예약을 해제한다 (`reward_reserved_points -= reward`, 상태 전이 UPDATE 의 WHERE 조건으로 1회만).
 
@@ -840,7 +841,7 @@ stateDiagram-v2
 | API | `participations(subject_id, quest_id)` UNIQUE (signup, onchain 퀘스트). 같은 요청을 다시 보내면 새로 만들지 않고 기존 참여를 돌려준다. `confirmed` 면 그대로 200 (UC-02 예외 "이미 완료한 퀘스트") |
 | 동시 요청 | `INSERT … ON CONFLICT DO NOTHING RETURNING` 후 없으면 `SELECT … FOR UPDATE` 로 기존 행을 잠그고 상태에 따라 처리 |
 | Idempotency-Key 헤더 | 받되 저장하지 않는다. 연산의 자연 키가 `(계정, 퀘스트)` 라서 키 없이도 재시도가 안전하다. OpenAPI 에 그렇게 적는다 |
-| Privy 호출 | `privy-idempotency-key` 와 `reference_id` 를 같은 값 `{participation.id}:{attempt}` 로 쓴다 (최대 38자, 한도 64). P1 실측(U-06): Privy 는 `reference_id` 를 앱 안에서 고유하게 강제한다. 새 키로 같은 값을 보내면 `400 invalid_data` "A transaction with this reference_id already exists for this app" 이다. 그래서 시도마다 값이 달라야 하고, 반대로 이 값이 키 보관 기간과 상관없이 시도당 한 번 실행을 보장한다. 응답별 처리: (1) 접수 → `submitted`. (2) reference 중복 400 → 이미 접수된 것이므로 reference 로 조회해 `submitted`. (3) 같은 키에 다른 본문 400 → 템플릿이 결정적이라 생길 수 없으므로 버그로 보고 `failed(provider_error)` 와 error 로그. (4) 정책 위반·시뮬레이션 revert 400 → `failed`(`policy_denied` / `simulation_failed`). 거부된 요청은 reference 를 차지하지 않는다(P1 확인). (5) 5xx·타임아웃 → Privy 가 같은 키로 5xx 를 재생하므로(Privy "Idempotency on errors") reference 로 조회해 있으면 `submitted`, 없으면 attempt 를 올려 새 값으로 다시 제출 |
+| Privy 호출 | `privy-idempotency-key` 와 `reference_id` 를 같은 값 `{participation.id}:{attempt}` 로 쓴다 (최대 38자, 한도 64). P1 실측(U-06): Privy 는 `reference_id` 를 앱 안에서 고유하게 강제한다. 새 키로 같은 값을 보내면 `400 invalid_data` "A transaction with this reference_id already exists for this app" 이다. 그래서 시도마다 값이 달라야 하고, 반대로 이 값이 키 보관 기간과 상관없이 시도당 한 번 실행을 보장한다. 응답별 처리: (1) 접수 → `submitted`. (2) reference 중복 400 → 이미 접수된 것이므로 reference 로 조회해 `submitted`. (3) 같은 키에 다른 본문 400 → 템플릿이 결정적이라 생길 수 없으므로 버그로 보고 `failed(provider_error)` 와 error 로그. (4) 정책 위반·시뮬레이션 revert 400 → `failed`(`policy_denied` / `simulation_failed`). 거부된 요청은 reference 를 차지하지 않는다(P1 확인). (5) 5xx·타임아웃 → `503` 으로 답하고, 리스(§6.3)가 지나면 reference 로 조회해 있으면 `submitted`. 없으면 같은 키로 한 번 다시 보낸다(Privy 에 닿지 않은 요청은 이것으로 끝난다). 그래도 5xx 면 Privy 가 같은 키로 5xx 를 재생하므로(Privy "Idempotency on errors") attempt 를 올려 새 값으로 다시 제출 |
 | 체인 | Badge 는 주소당 1개. 중복 제출돼도 배지는 하나다 |
 | 원장 | `points_ledger(source_type, source_id)` UNIQUE. 확정 처리가 두 번 돌아도 보상은 한 번 |
 | 상태 전이 | `UPDATE … SET status='confirmed' WHERE id=$1 AND status='submitted'` 처럼 이전 상태를 조건으로 건다 |
@@ -882,7 +883,7 @@ RETURNING id;
 **가스 예산**:
 
 - 비용 측정: 확정된 참여마다 `UserOperationEvent.actualGasUsed × 번들 receipt 의 effectiveGasPrice` (wei) 를 `participations.gas_cost_wei` 에 남기고 퀘스트와 전체 합계에 더한다. **P1 실측**: Privy(Alchemy) 대납에서는 `paymaster` 가 0 주소이고 `actualGasCost` 가 항상 0 이라 그대로 쓸 수 없다. 번들 트랜잭션 하나에 여러 UserOperation 이 들어갈 수 있으므로 번들 전체 gasUsed 가 아니라 우리 UserOperation 의 `actualGasUsed` 를 쓴다. Privy 의 `gas_credits_charged` 도 테스트넷에서 "0" 이다 (Privy "Query gas spend", P1 확인).
-- 사전 차단: 제출 전에 `spent + pending_count × GAS_ESTIMATE_WEI ≤ budget` 을 확인한다. 넘으면 `409 gas_budget_exhausted`.
+- 사전 차단: 제출 전에 `spent + (pending_count + 1) × GAS_ESTIMATE_WEI ≤ budget` 을 확인한다(`pending_count` 는 이 퀘스트의 `requested`·`submitted` 수, `+1` 은 이번 실행). 넘으면 `409 gas_budget_exhausted`. `GAS_ESTIMATE_WEI` 가 없으면 `1e13` wei(0.00001 ETH).
 - 자동 중지: 확정 처리 후 누적이 예산 이상이면 퀘스트를 `paused`(사유 `gas_budget`)로 바꾸고, 전체 예산(`settings.global_gas_budget_wei`)을 넘으면 모든 온체인 퀘스트를 중지한다. 경고 로그 `[gas] budget exceeded, quest paused` 와 감사 로그를 남긴다.
 - 보조 한도: 계정당 하루 스폰서 실행 5회 (§11.2).
 - 재개: 운영자가 예산을 올리고 `quests:sync` 로 `active` 로 되돌린다.
@@ -1332,10 +1333,10 @@ ERD 에 없는 보조 테이블: `withdrawn_identities`(다른 테이블과 의�
 | `api_usage_hourly` | PK `(bucket, client_id, subject_key, route)`, `ok`, `client_error`, `server_error` | FR-OPS-02. 미인증은 `subject_key='-'` |
 | `audit_events` | `id`, `occurred_at`, `event_type`, `subject_id`, `actor_type`, `actor_id`, `target_type`, `target_id`, `metadata` jsonb | NFR-SEC-06, append-only 트리거 |
 | `feedback_reports` | `id`, `client_id`, `sid`, `task`, `description`, `created_at` | FR-INT-07 |
-| `webhook_events` | `event_id` PK, `received_at` | 웹훅 중복 제거 |
+| `webhook_events` | `event_id` PK(svix-id), `received_at` | 웹훅 중복 제거. cron 이 7일 지난 행을 지운다 |
 | `withdrawn_identities` | `identity_hmac` bytea PK, `key_version` smallint, `withdrawn_on` date | 재가입 보상 차단 (§4.5). FK 없음 |
 | `privy_cleanup_queue` | `privy_user_id` PK, `reason`, `attempts`, `next_attempt_at` | Privy 사용자 삭제 재시도 |
-| `settings` | `key` PK, `value` jsonb | 전체 가스 예산, 긴급 중지 스위치 |
+| `settings` | `key` PK(CHECK 로 `execution_kill_switch`, `global_gas_budget_wei` 만), `value` jsonb, `updated_at` | 전체 가스 예산, 긴급 중지 스위치. 운영자는 SQL 로 넣는다: `INSERT INTO settings (key, value) VALUES ('global_gas_budget_wei', '"50000000000000000"') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();`. 예산은 JSON 문자열(숫자만)로 넣는다(안전 정수 범위의 JSON 숫자도 받는다). 스위치를 끄려면 `UPDATE settings SET value = 'false' WHERE key = 'execution_kill_switch'`. 마이그레이션 `0005_quest_execution` |
 
 ### 9.3 인덱스 전략
 
@@ -1490,10 +1491,11 @@ Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 S
 
 - 요청 본문: 없음 또는 `{}`. 다른 필드가 있으면 400.
 - 응답:
-  - `200` + Participation: 이미 `confirmed`, 또는 짧은 대기 안에 확정됨.
-  - `202` + Participation: `requested`/`submitted`. `Location: /api/v1/participations/{id}`.
-  - `409`: §10.1.3. 이전 시도가 `failed` 이고 `retryable` 이면 새 시도를 시작한다(같은 참여 ID, `attempt + 1`).
-  - `503` + `Retry-After`: Privy·RPC 장애.
+  - `200` + Participation: 이미 `confirmed`, 짧은 대기 안에 확정됨, 또는 재시도할 수 없는 `failed`(예: `policy_denied`. 같은 결과를 돌려주고 다시 보내지 않는다).
+  - `202` + Participation: `requested`/`submitted`. `Location: /api/v1/participations/{id}`, 본문에 `poll_after_seconds: 5`.
+  - `409`: §10.1.3. 이전 시도가 `failed` 이고 `retryable` 이면 새 시도를 시작한다(같은 참여 ID, `attempt + 1`). 3회를 다 쓰면 `attempts_exhausted`. 긴급 중지 중이면 `quest_not_active`.
+  - `429` + `Retry-After`: 계정당 하루 스폰서 실행 5회 초과 (§11.2).
+  - `503` + `Retry-After`: Privy·RPC 장애. 제출 응답을 잃었으면 `Retry-After: 120`(리스 2분, §6.3). Privy 가 우리 signer 키를 거부(401·403)해도 503 이고, 그때 quorum 감시를 바로 한 번 돈다(§12.5).
 - `signup` 퀘스트에 POST 하면 이미 `confirmed` 인 결과를 돌려준다. `referral` 퀘스트에 POST 하면 `400 invalid_request` 와 `error_description: "Referral rewards are given automatically"` 를 돌려준다.
 
 #### `PUT /me/referrer`
@@ -1517,8 +1519,8 @@ Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 S
 
 | Method | Path | 인증 | 설명 |
 |---|---|---|---|
-| POST | `/api/webhooks/privy` | svix 서명 (`PRIVY_WEBHOOK_SECRET`), 타임스탬프 5분 | 거래 상태 신호 |
-| GET | `/api/cron/reconcile` | `Authorization: Bearer ${CRON_SECRET}` | §6.5 경로 4 |
+| POST | `/api/webhooks/privy` | svix 서명 (`PRIVY_WEBHOOK_SECRET`), 타임스탬프 5분 | 거래 상태 신호. 시크릿이 없으면 404. `reference_id` 는 본문 최상위·`data`·`transaction` 순으로 찾는다(U-07 실수신 때 실제 위치 확인) |
+| GET | `/api/cron/reconcile` | `Authorization: Bearer ${CRON_SECRET}` (SHA-256 후 상수 시간 비교) | §6.5 경로 4. 순서: quorum 감시 → 열린 참여 최대 50건 reconcile(마지막 확인이 오래된 순) → 만료 행 정리. 응답 `{ quorum, reconciled, outcomes, cleaned }`. 일정은 `vercel.json` |
 
 ---
 
@@ -1744,6 +1746,7 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 - 레벨 3 은 SC-01 직전에 공개 배포본을 상대로 실제 조회 경로(SSRF 검사, 캐시, Privy, Base Sepolia)를 모두 거친다.
 - **레벨 2 구성 (P3 구현)**: `pnpm test:e2e` (Playwright, `pnpm test` 와 분리). `test/e2e/server.ts` 가 PGlite 에 마이그레이션과 퀘스트를 넣고 `@electric-sql/pglite-socket` 으로 Postgres 와이어 프로토콜을 열고(이 머신에 Docker·Postgres 가 없어서), 가짜 에이전트 키와 메타데이터 파일을 만든 뒤, `AUTH_PROVIDER=fake`, `WALLET_PROVIDER=fake` 로 `next dev` 를 띄운다. 키는 실행마다 새로 만들고 Playwright 쪽은 `FakeAgent.restore()` 로 같은 에이전트가 된다. 소켓 서버는 쿼리를 직렬화하고 열린 트랜잭션은 그 연결의 쿼리만 받으므로 앱의 연결 풀(Next dev 는 페이지와 라우트 핸들러가 풀을 따로 가진다)을 그대로 쓴다. `pnpm fake-agent:keys` 와 고정 개인 JWK 는 레벨 3 (P6) 에서 만든다.
 - 개발 서버는 실제 시계를 쓰므로 레벨 2 의 퀘스트 시작일은 과거로 둔다.
+- **레벨 2 의 체인 (P4 구현)**: 러너가 Anvil 을 Base Sepolia 체인 ID(`--chain-id 84532`)로 띄우고 `forge build` 산출물을 viem 으로 배포한 뒤 `ANVIL_RPC_URL` 과 두 컨트랙트 주소를 `next dev` 에 넘긴다. `forge script --broadcast` 를 쓰지 않는 까닭은 체인 ID 가 84532 라서 커밋된 Base Sepolia 배포 기록(`contracts/broadcast/Deploy.s.sol/84532/`)을 덮어쓰기 때문이다. `AnvilExecutor` 는 가짜 지갑 주소를 impersonate 해 템플릿 거래를 직접 보낸다(대납·UserOperation 없음, `sponsored=false` 라서 receipt 검증은 직접 실행 경로). 배포 주소는 `test/e2e/.state/contracts.json` 에 남겨 스펙이 체인을 직접 읽는다.
 
 ### 13.3 그 밖의 자동 검사
 
@@ -1866,12 +1869,33 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | 가짜 에이전트 | 레벨 1·2 완료. PKCE, authorize URL, client assertion(ES256·PS384), 코드 교환, refresh, 폐기, 콜백 `iss`·`state` 검사, 인가 서버 발견(§3.2). 레벨 2 는 §13.2 |
 | 완료 조건 | 레벨 1 (`test/integration/oauth/signin.test.ts`): 발견 → sign-in → `/me`·`my_status` → refresh → 폐기 후 `invalid_token`·`invalid_grant`. 레벨 2 (`test/e2e/signin.spec.ts`): 브라우저로 가짜 로그인·위임 동의·연결 → 토큰으로 `/me` → 웹에서 연결 끊기 → 401. T-05-b(assertion jti 재사용), T-05-c(코드 재사용 → grant 폐기), T-05-d(회전된 refresh 재사용 → grant 폐기), T-02-d, T-06-a·b·c 통과. vitest 308개, Playwright 3개 |
 | 뒤집기 확인 | 새 검증 로직 38곳을 하나씩 뒤집어 확인. 36곳은 바로 테스트가 실패했다. alg 허용 목록은 `jwtVerify` 의 `algorithms` 가 두 번째 방어선이라 두 곳을 함께 뒤집었을 때 실패했다. 가입 보상 한도의 조건부 UPDATE 는 동시 가입 경쟁용이라 연결 하나인 PGlite 에서 재현되지 않는다. 순차 상황은 `unavailableReason()` 과 DB CHECK 가 막고 테스트로 확인했다 |
-| 남은 것 | (1) 실제 Privy 수동 확인: Google 로그인 → 웹 세션 생성까지 확인(2026-12-21). `addSigners`·계정 생성은 Privy 앱의 TEE 이전 대기(§5.5, U-05). 확인 중 고친 것: Google 리다이렉트 뒤 웹 세션을 만들지 않던 문제(로그인 요청 표시를 sessionStorage 로, `src/components/auth/signInIntent.ts`), identity token 거부 사유 `[auth]` 로그. (2) 동의 화면의 추천 코드 입력칸과 `/me` 의 `referral.url`·`referred` 는 P5. (3) 만료 토큰·인가 요청의 cron 정리는 P4 (지금은 삽입 시 1% 확률 정리) |
+| 남은 것 | (1) 실제 Privy 수동 확인: Google 로그인 → 웹 세션 생성까지 확인(2026-12-21). `addSigners`·계정 생성은 Privy 앱의 TEE 이전 대기(§5.5, U-05). 확인 중 고친 것: Google 리다이렉트 뒤 웹 세션을 만들지 않던 문제(로그인 요청 표시를 sessionStorage 로, `src/components/auth/signInIntent.ts`), identity token 거부 사유 `[auth]` 로그. (2) 동의 화면의 추천 코드 입력칸과 `/me` 의 `referral.url`·`referred` 는 P5. (3) 만료 토큰·인가 요청의 cron 정리는 P4 에서 구현했다(`src/server/ops/cron.ts`) |
 | 기타 | Next 16 `cacheComponents` 에서 쿠키·시계·DB 를 읽는 화면 컴포넌트는 `<Suspense>` 안에서 `await connection()` 을 먼저 부른다(개발 서버가 프리렌더 중 `Date.now()` 를 막는다). 추천 프롬프트 영어 문구 변경(§7.2), IP 카운터 키 해시(§11.2) |
 
 Privy 실로그인 확인 준비 (운영자): Privy 대시보드에서 로그인 수단은 Google 만, 허용 origin 에 `http://localhost:3000`, embedded 지갑은 로그인 시 생성(클라이언트 설정 `createOnLogin: 'users-without-wallets'`), 신원 토큰(identity token) 발급 켜기. `.env.local` 에 `DATABASE_URL`(Neon 개발 DB, `pnpm db:migrate`), `IDENTITY_HMAC_KEYS`, `PRIVY_SIGNER_ID`, `PRIVY_POLICY_ID`.
 
 로컬 실행 메모: 이 개발 머신은 WARP 가 TLS 를 재서명하므로 Node 에서 Privy·RPC 를 부를 때 `NODE_EXTRA_CA_CERTS="/Library/Application Support/Cloudflare/installed_cert.pem"` 가 필요하다. 설정하지 않으면 SDK 는 "Connection error." 만 낸다. 웹 로그인에서는 identity token 검증용 JWKS 를 받지 못해 `POST /api/web/session` 이 400 이 된다(`[auth] identity token rejected`).
+
+
+**P4 진행 상황 (2026-12-21 완료)**
+
+| 항목 | 상태 |
+|---|---|
+| 데이터 모델 | 마이그레이션 `0005_quest_execution`: `settings`(키 CHECK), `webhook_events`, 감사 유형 `security.kill_switch_on`. Neon 운영 브랜치에는 아직 적용하지 않았다 |
+| 템플릿·receipt 검증 (§6.2, §6.5) | 완료. `src/server/chain/{contracts,templates}.ts`. 대납 경로는 EntryPoint v0.7 가 낸 우리 `userOpHash` 의 `UserOperationEvent` 에서 `success`·`sender == 지갑` 을 확인하고 가스는 `actualGasUsed × effectiveGasPrice`. 직접 실행 경로(Anvil)는 receipt `status`·`from`. 둘 다 허용 컨트랙트가 낸 대상 이벤트(`BadgeMinted.to`, `Swap.user`·`amountIn`)를 요구한다 |
+| 실행기 (§6.2, NFR-SEC-01) | 완료. `src/server/chain/executor.ts` 가 Privy 지갑 RPC 를 부르는 유일한 파일(`sendTransaction` 대납, 거래 조회, `GET /v1/transactions?reference_id=` 는 fetch). 오류 분류: 접수·reference 중복·정책 거부·시뮬레이션 실패·signer 거부·장애·기타. 레벨 2 용 `anvilExecutor.ts`. ESLint 규칙이 그 밖의 `src/` 에서 지갑 RPC 멤버 접근(괄호 접근 포함)과 `viem/accounts` import 를 막는다 (T-01-c) |
+| 상태 기계·멱등 (§6.3, §6.4) | 완료. `src/server/quests/reconcile.ts` (`submitAttempt`, `reconcileParticipation`). 리스·재전송 규칙은 §6.3 구현 메모. 모든 전이는 `status`·`attempt` 조건부 UPDATE 이고, 확정은 상태·원장·예약→지급·가스 누적·감사를 한 트랜잭션에서 한다 |
+| 참여 API·웹 (§10.3, §10.4) | 완료. `POST /quests/{id}/participations`, `GET /participations/{id}`, `GET /me/participations`(`?status=`, 커서 20건). 본문은 비었거나 `{}` 만. 웹 `/me` 에 퀘스트 목록과 참여 버튼(Server Action `joinQuestAction`, 결과 문구 `role=status`). OpenAPI `1.0.0-p4` |
+| 확인 경로 4개 (§6.5) | 완료. POST 안 15초/2초 대기 → 202, 조회 시 5초 지난 `submitted` 재확인, Privy 웹훅(`/api/webhooks/privy`, svix 검증·중복 제거·지난 attempt 무시), 하루 1회 cron(`/api/cron/reconcile`, `vercel.json` `0 3 * * *`). 웹훅 실수신은 P6(U-07) |
+| 한도·예산 (§6.6, §11.2) | 완료. 보상 예약 조건부 UPDATE, 가스 사전 차단 `spent + (pending+1) × 추정치`, 확정 후 퀘스트별·전체 예산 초과 시 자동 중지, 계정당 하루 스폰서 실행 5회, 긴급 중지 스위치, signer 확인 10분 캐시 |
+| signer quorum 감시 (§12.5) | 완료. `src/server/wallet/quorum-watch.ts`. 우리 키 누락, 모르는 키, 사용자 멤버, 중첩 quorum, threshold ≠ 1 이면 스위치를 켜고 감사·error 로그. Privy 에 닿지 않으면 바꾸지 않는다. cron 맨 앞과 signer 거부 직후에 돈다 |
+| 레벨 1 테스트 | `test/unit/chain/{templates,architecture}.test.ts`, `test/integration/{participations,reconcile}.test.ts`. T-01-a·b·c·d, T-02-d(실행 전), T-04-c(퀘스트 한도·일일 실행), T-05-e 통과. vitest 377개 |
+| 레벨 2 (SC-02) | 완료. `test/e2e/agent-flow.spec.ts`: 가짜 에이전트 가입 → 목록 → `mint-badge` 참여가 Anvil 에서 확정(배지 잔액 1) → 재요청은 같은 결과 → `/me` 포인트 200 → 웹 버튼으로 `mock-swap` 확정(350) → 연결 끊기 → 401 `invalid_token`. Playwright 4개 통과 |
+| 뒤집기 확인 | 새 검증 로직 29곳을 하나씩 뒤집어 모두 테스트 실패 확인. 처음에 살아남은 3곳(리스 조건부 UPDATE, 보상 예약 SQL 의 한도 조건, 가스 사전 차단의 처리 중 건수)은 앞단 검사에 가려져 있어서, 오래된 사본으로 직접 부르는 테스트, 사전 검사와 예약 사이에 다른 예약을 끼워 넣는 테스트, 처리 중 1건이 있을 때의 예산 테스트를 더해 잡았다 |
+| 테스트로 찾아 고친 것 | `requested` 가 조회·재전송으로 `submitted` 가 돼도 같은 호출에서 체인 확인을 하지 않던 문제. ESLint 규칙이 `w["signTransaction"]` 같은 괄호 접근을 놓치던 문제 |
+| 실연동 1회 | 완료 (2026-12-21). `pnpm live:execute` (`test/live/p4-execute.ts`): 서비스 코드 경로(`joinQuest` → PrivyExecutor → Base Sepolia RPC → receipt 검증 → 원장)로 P1 스파이크 지갑에서 `mock-swap` 대납 실행 1건이 POST 안의 대기에서 7초 만에 `confirmed`(tx `0x87b9b365…4d3562`). reference 조회가 같은 Privy 거래를 찾았고, 재요청은 같은 참여를 돌려주며 새로 보내지 않았다. 예약 0 → 지급 150, 원장 +150. DB 는 메모리 PGlite. T-02-a~c 재실행: `inspect` 의 다섯 검사(signer 연결, 정책이 정확히 우리 것, 정책 owner 가 관리 quorum, 이름, 원격 규칙 = `buildSignerPolicy()`) 모두 참. `deny` 는 허용된 요청 0건, 정책 거부 또는 컨트랙트 revert 로 모두 막혔다(`value > 0` 은 P1 과 같이 잔액 0 으로 실패, §5.3). `guard` 는 앱 시크릿만·signer 키로 정책 수정 401, owner 키만 성공 |
+| 가스 실측 | 대납 swap 1회 `actualGasUsed × effectiveGasPrice` = 370,856,700,000 wei (약 0.00000037 ETH). 사전 차단 추정치 기본값 `1e13` 은 약 27배 여유. 퀘스트 예산 0.01 ETH 는 이 가격대에서 약 27,000회 (Q-08 의 약 1,000회 기준에 충분). 가스 가격이 오르면 비례해 준다 |
+| 운영 메모 | 0005 를 Neon 에 적용해야 실행 API 가 동작한다. 운영 env 에 `CRON_SECRET`(32자 이상), 웹훅을 받으려면 `PRIVY_WEBHOOK_SECRET`. 실행 의존성은 처음 쓸 때 만들므로 컨트랙트 주소·signer 키가 없어도 다른 화면은 뜬다 |
 
 ---
 
@@ -1957,7 +1981,7 @@ Q-02 만 기본안과 다르게 정했고, 나머지는 기본안대로다. 요�
 | Q-05 | 모든 에이전트(client_id)를 받을까, 허용 목록만 받을까? | G-02, NFR-SEC-04 | 모두 받고 한도·차단 목록으로 관리 | §11.5 |
 | Q-06 | 웹에서 직접 가입한 사용자도 가입 때 서명 위임에 1회 동의받는 것으로 할까? | FR-WAL-02, UC-03 | 예. 웹 참여도 같은 서버 템플릿 실행을 쓴다 | §4.1, §5.4 |
 | Q-07 | FR-OPS-02 는 관리 화면 없이 스크립트 리포트로 충분한가? | FR-OPS-02 | 스크립트 리포트 | §12.3 |
-| Q-08 | 퀘스트별 포인트, 총 보상 한도, 추천인당 상한, 가스 예산의 초기 수치 | FR-QST-06, FR-REF-03, FR-OPS-04 | **결정 (2026-12-21)**, `config/quests.ts`. 퀘스트당 약 1,000회 완료 기준. 보상/총 한도: 가입 50/50,000, 배지 100/100,000, 스왑 150/150,000, 추천 100/50,000(추천인당 10명). 가스 예산: 배지·스왑 각 0.01 ETH (1회 비용 실측은 P4 에서 기록) | §6.1 |
+| Q-08 | 퀘스트별 포인트, 총 보상 한도, 추천인당 상한, 가스 예산의 초기 수치 | FR-QST-06, FR-REF-03, FR-OPS-04 | **결정 (2026-12-21)**, `config/quests.ts`. 퀘스트당 약 1,000회 완료 기준. 보상/총 한도: 가입 50/50,000, 배지 100/100,000, 스왑 150/150,000, 추천 100/50,000(추천인당 10명). 가스 예산: 배지·스왑 각 0.01 ETH (P4 실측: 대납 swap 1회 약 3.7e11 wei, §15 P4) | §6.1 |
 | Q-09 | 실사용 에이전트가 Device Sign-In 만 지원하면 추가할까? | FR-INT-04, A-01 | MVP 는 Direct 만. P6 실사용 결과로 판단 | §2.3 K-03 |
 | Q-10 | 에이전트별 철회(UC-05)는 우리 서버가 토큰 단계에서 막고, 지갑 정책은 계정 단위 범위만 강제한다. NFR-SEC-02 의 범위를 이렇게 이해해도 될까? | UC-05, NFR-SEC-02 | 그렇게 이해한다. 에이전트마다 별도 signer·정책을 두는 방식은 복잡도에 비해 이득이 작다 | §4.3 |
 | Q-11 | 탈퇴한 사용자의 포인트를 리더보드에서 뺄까, "탈퇴한 사용자" 로 남길까? | FR-RWD-01, FR-RWD-03 | 리더보드에서 뺀다. 원장 행은 그대로 둔다 | §4.4 |

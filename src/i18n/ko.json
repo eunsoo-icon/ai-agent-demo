@@ -78,5 +78,42 @@
     "never": "사용 기록 없음",
     "confirm": "연결을 끊으면 이 에이전트는 다시 로그인할 때까지 내 계정을 쓸 수 없습니다",
     "disconnect": "연결 끊기"
+  },
+  "quests": {
+    "title": "퀘스트",
+    "reward": "{name}포인트",
+    "join": "참여하기",
+    "retry": "다시 시도",
+    "joining": "진행 중…",
+    "tx": "거래 보기",
+    "status": {
+      "not_joined": "참여 전",
+      "requested": "요청됨",
+      "submitted": "체인 확인 중",
+      "confirmed": "완료",
+      "failed": "실패"
+    },
+    "unavailable": {
+      "not_started": "아직 시작 전",
+      "ended": "종료됨",
+      "paused": "일시 중지",
+      "cap_reached": "보상 소진",
+      "gas_budget_exhausted": "가스 예산 소진",
+      "already_completed": "완료",
+      "wallet_not_ready": "지갑 준비 안 됨"
+    },
+    "result": {
+      "confirmed": "퀘스트를 완료했습니다.",
+      "pending": "체인 확인을 기다리는 중입니다. 잠시 후 새로고침하세요.",
+      "failed": "실행하지 못했습니다. 다시 시도할 수 있으면 버튼이 보입니다.",
+      "quest_not_active": "지금은 참여할 수 없는 퀘스트입니다.",
+      "quest_cap_reached": "이 퀘스트의 보상이 모두 소진됐습니다.",
+      "gas_budget_exhausted": "이 퀘스트의 가스 예산이 소진됐습니다.",
+      "wallet_not_ready": "지갑에 agent-quest 서명 위임이 없습니다. 로그인 화면에서 위임에 다시 동의해 주세요.",
+      "attempts_exhausted": "이 퀘스트의 시도 횟수를 모두 썼습니다.",
+      "rate_limited": "요청이 너무 많습니다. 잠시 후 다시 시도하세요.",
+      "temporarily_unavailable": "지갑 서비스가 응답하지 않습니다. 잠시 후 다시 시도하세요.",
+      "error": "처리하지 못했습니다. 잠시 후 다시 시도하세요."
+    }
   }
 }

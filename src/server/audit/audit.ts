@@ -35,6 +35,7 @@ export const AUDIT_METADATA = {
   'quest.updated': z.strictObject({ questId: z.string() }),
   'quest.paused': z.strictObject({ questId: z.string(), reason: z.string() }),
   'account.withdrawn': z.strictObject({}),
+  'security.kill_switch_on': z.strictObject({ reason: z.enum(['signer_quorum_mismatch']) }),
 } as const satisfies Record<AuditEventType, z.ZodType>
 
 export interface AuditEvent<T extends AuditEventType = AuditEventType> {

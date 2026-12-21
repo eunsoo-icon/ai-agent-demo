@@ -1,6 +1,7 @@
 // Drizzle schema. Source of truth: docs/design.md §9.
 // P1: subjects, accounts, quests, participations, points_ledger. P2: Poppy clients, sessions, replay, rate limits.
 // P3: web sessions, OAuth, agent identities, audit events, withdrawn identities.
+// P4: settings (kill switch, global gas budget), webhook event de-duplication.
 // Append-only triggers (points_ledger, audit_events) live in custom SQL migrations.
 
 import { sql } from 'drizzle-orm'
@@ -407,6 +408,7 @@ export const AUDIT_EVENT_TYPES = [
   'quest.updated',
   'quest.paused',
   'account.withdrawn',
+  'security.kill_switch_on',
 ] as const
 export const AUDIT_ACTOR_TYPES = ['user', 'agent', 'system', 'operator'] as const
 
@@ -440,3 +442,28 @@ export const withdrawnIdentities = pgTable('withdrawn_identities', {
   keyVersion: smallint('key_version').notNull(),
   withdrawnOn: date('withdrawn_on', { mode: 'string' }).notNull(),
 })
+
+// ---------------------------------------------------------------- Quest execution (P4, design §6, §9.2)
+
+export const SETTING_KEYS = ['execution_kill_switch', 'global_gas_budget_wei'] as const
+
+/** Operator switches (design §9.2 `settings`, §12.2 kill switch, §6.6 global gas budget). */
+export const settings = pgTable(
+  'settings',
+  {
+    key: text('key', { enum: SETTING_KEYS }).primaryKey(),
+    value: jsonb('value').notNull(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [check('settings_key_ck', sql`${t.key} IN (${inList(SETTING_KEYS)})`)],
+)
+
+/** Privy webhook de-duplication by svix message id (design §6.5 path 2, T-05-e). Kept 7 days. */
+export const webhookEvents = pgTable(
+  'webhook_events',
+  {
+    eventId: text('event_id').primaryKey(),
+    receivedAt: tstz('received_at').notNull().defaultNow(),
+  },
+  (t) => [index('webhook_events_received_idx').on(t.receivedAt)],
+)
