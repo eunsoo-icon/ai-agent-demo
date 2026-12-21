@@ -2,7 +2,7 @@
 
 설계서 §15 P6 를 실행 순서대로 정리한 체크리스트다. 이 문서는 절차만 다룬다. 기준은 설계서다(환경변수 §12.4, 비밀값 교체 §12.5, 레벨 3 §13.2, 성공 기준 §13.4).
 
-- `<domain>`: 배포 호스트 (예: `agent-quest.vercel.app`)
+- `<domain>`: 배포 호스트. **`agent-quest-mu.vercel.app`** (프로젝트를 만들 때 Vercel 이 붙인 이름, 2026-12-21)
 - 저장소: GitHub `eunsoo-icon/ai-agent-demo` (비공개). **`v*` 태그를 push 하면 운영에 배포된다** (`.github/workflows/release.yml`). `main` push 만으로는 배포되지 않는다.
 - `<account>`: 가짜 에이전트를 게시할 GitHub 계정
 
@@ -92,8 +92,8 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 
 ## 4. Privy 대시보드
 
-- [ ] 허용 도메인(Allowed origins)에 `https://<domain>` 을 추가한다. 없으면 웹 로그인이 막힌다.
-- [ ] Google 로그인이 켜져 있다.
+- [x] 허용 도메인(Allowed origins)에 `https://<domain>` 을 추가했다(2026-12-21, `https://agent-quest-mu.vercel.app`). 없으면 웹 로그인이 막힌다.
+- [x] Google 로그인이 켜져 있다. 로컬에서 실제 Google 로그인으로 웹 세션까지 확인했다(2026-12-21).
 - [ ] (TEE 이후) 앱의 지갑 실행 방식이 TEE 다.
 
 ## 5. Vercel 준비와 첫 배포 (TEE 와 무관)
@@ -108,15 +108,15 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 2. [x] `vercel login`: 브라우저로 인증한다. 사람이 직접 한다. Vercel MCP(Claude Code 플러그인)도 인증했다(2026-12-21).
 3. [x] 프로젝트 `agent-quest` 를 만들었다(2026-12-21, Vercel MCP `create_project`, `spcy` 팀).
    - 설정: Next.js, Node 22.x, Preview 배포 끔, Git 연결 없음. `vercel link --yes` 는 감지한 Git 저장소를 자동으로 연결할 수 있어서 쓰지 않았다.
-   - 만들기 전에 `agent-quest.vercel.app` 이 `404 DEPLOYMENT_NOT_FOUND` 인 것을 확인했다. `<domain>` 은 `agent-quest.vercel.app` 이다. 실제 도메인은 첫 배포 때 정해지므로 11번에서 다시 확인한다.
+   - 운영 도메인은 프로젝트를 만들 때 정해졌다: `agent-quest-mu.vercel.app`. 만들기 전 `agent-quest.vercel.app` 은 `404 DEPLOYMENT_NOT_FOUND` 였지만, 배포가 없는 다른 사람의 프로젝트가 그 이름을 갖고 있어도 같은 응답이 나온다. 그래서 `curl` 로는 이름이 비었는지 알 수 없다. 프로젝트를 만든 직후 Settings → Domains(또는 MCP `list_project_domains`)로 실제 도메인을 확인하고, 그 값으로 `PUBLIC_ORIGIN` 을 정한다.
    - 로컬 연결: `.vercel/project.json` 에 `projectId`, `orgId` 가 있다(git 제외).
 4. [x] `vercel project inspect agent-quest` 로 확인했다: Git Repository 연결 없음, Framework Next.js, Node 22.x.
    - Deployment Protection(Vercel Authentication)이 기본으로 켜져 있다(`all_except_custom_domains`). 개별 배포 URL 은 보호된다. 운영 도메인이 인증 없이 열리는지는 9번의 스모크 체크가 확인한다. 401 로 실패하면 운영 도메인이 보호 대상에 들어간 것이니 보호 범위를 조정한다.
-5. [ ] 3절의 환경변수를 Settings → Environment Variables 의 Production 에 넣는다.
-6. [ ] Vercel Account Settings → Tokens 에서 `VERCEL_TOKEN` 을 만든다.
+5. [x] 3절의 환경변수를 Settings → Environment Variables 의 Production 에 넣었다(2026-12-21). `vercel env ls production` 으로 이름 15개를 확인했다. `PRIVY_WEBHOOK_SECRET` 은 6절에서 넣는다. 넣으면 안 되는 변수는 없다.
+6. [x] Vercel Account Settings → Tokens 에서 `VERCEL_TOKEN` 을 만들었다(2026-12-21).
    - 범위는 `spcy` 팀, 만료일은 정해 둔다.
    - 토큰은 만든 화면에서 GitHub 로 바로 옮기고 다른 곳에 남기지 않는다.
-7. [ ] GitHub 저장소 Settings → Environments 에서 `production` 환경을 만들고 다음을 넣는다.
+7. [x] GitHub 저장소 Settings → Environments 에서 `production` 환경을 만들고 다음을 넣었다(2026-12-21). `gh secret list --env production`, `gh variable list --env production` 으로 Secret 3개와 Variable 1개를 확인했고, 저장소 수준에 같은 이름의 중복은 없다.
    - Secrets
      - `VERCEL_TOKEN`: 6에서 만든 값
      - `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`: `.vercel/project.json` 의 `orgId`, `projectId`
