@@ -406,7 +406,7 @@ Direct Sign-In 만 제공한다 (규격 §4.2). 이전 초안 §4.3 을 재료�
 4. 동의 화면(§8.4)에서 웹 세션이 없으면 Privy Google 로그인을 먼저 한다. 계정이 없으면 이 화면 안에서 가입 단계를 진행한다 (§4.1).
 5. 사용자가 승인하면(요청 scope 의 부분집합, 1개 이상)
    - 계정이 없으면 지갑·signer 확인(§5.4)과 신규 계정 한도(§11.2)를 거쳐 계정을 만들고 가입 퀘스트를 처리한다 (§4.1, 계정 생성 트랜잭션),
-   - 이어서 하나의 DB 트랜잭션에서 인가 요청을 소비(조건부 UPDATE)하고, `oauth_grants` 에 새 grant(이번 sign-in 의 토큰 계열)를 만들고, 인가 코드(무작위 32바이트, 60초, 1회용, 해시 저장)를 발급하고, 감사 로그 `agent.connected` 를 남긴다.
+   - 이어서 하나의 DB 트랜잭션에서 인가 요청을 소비(조건부 UPDATE)하고, `oauth_grants` 에 새 grant(이번 sign-in 의 토큰 계열)를 만들고, 인가 코드(무작위 32바이트, 10분, 1회용, 해시 저장)를 발급하고, 감사 로그 `agent.connected` 를 남긴다.
    - 계정 생성과 grant 발급을 한 트랜잭션으로 묶지 않은 이유: 계정 생성은 같은 Privy 사용자에 대해 멱등이라, grant 단계가 실패해도 다시 승인하면 같은 계정으로 이어진다. 지갑이 준비되지 않으면(`wallet_not_ready`) 인가 요청을 소비하지 않으므로 사용자가 같은 화면에서 다시 시도할 수 있다.
    그리고 `redirect_uri?code=…&state=…&iss=https%3A%2F%2Fquest.example` 로 보낸다 (RFC 9207, 규격 §4.2 "including on error=access_denied").
 6. 거부하거나 scope 를 하나도 고르지 않으면 `error=access_denied` (규격 §4.7 "if the User approves none, it ends as a decline"). 새로 가입하던 사용자면 계정을 만들지 않는다 (UC-01 예외 흐름).
@@ -458,7 +458,7 @@ Direct Sign-In 만 제공한다 (규격 §4.2). 이전 초안 §4.3 을 재료�
 | 항목 | 값 | 근거 |
 |---|---|---|
 | 인가 요청 | 10분 | RFC 10027 계열의 짧은 요청 권고 (가이드: Consent pages) |
-| 인가 코드 | 60초, 1회 | RFC 6749 권고 |
+| 인가 코드 | 10분, 1회 | RFC 6749 §4.1.2 의 권장 상한. 처음엔 60초였으나 뮤즈가 우리 리다이렉트와 코드 교환 사이에 자기 로그인을 시켜 65초 만에 교환해 만료됐다(2026-12-22). 1회용·PKCE·client assertion 이 함께 필요해 길이를 늘려도 위험은 거의 같다 |
 | access token | 1시간, 불투명, 매 요청 DB 확인 | 가이드: "lifetime of hours, not days" |
 | refresh token | 90일, 미사용 30일이면 만료, 매 갱신 회전 | 가이드: "such as 90 days, and expire ones that go unused sooner" |
 | 토큰 저장 | SHA-256 해시만 저장 | 평문 유출 방지 |
@@ -1353,7 +1353,7 @@ ERD 에 없는 보조 테이블: `withdrawn_identities`(다른 테이블과 의�
 #### OAuth 테이블
 
 - `oauth_authorization_requests`: §3.3.2 의 검증된 요청. `expires_at = created + 10분`. 동의 처리 시 `consumed_at` 을 조건부 UPDATE 로 1회만 설정.
-- `oauth_codes`: `code_hash`(SHA-256), `request_id`, `grant_id`, `client_id`, `redirect_uri`, `code_challenge`, `scopes`, `expires_at`(60초), `used_at`.
+- `oauth_codes`: `code_hash`(SHA-256), `request_id`, `grant_id`, `client_id`, `redirect_uri`, `code_challenge`, `scopes`, `expires_at`(10분), `used_at`.
 - `oauth_grants`: sign-in 1회 = 1행. `revoked_reason ∈ {agent_revoked, user_disconnected, refresh_reuse, code_reuse, account_withdrawn}`.
 - `oauth_refresh_tokens`: 회전 사슬(`parent_hash`), `rotated_at` 이 있는 토큰이 다시 오면 grant 폐기.
 - `oauth_access_tokens`: 1시간. 검증 시 `grant.revoked_at IS NULL` 을 조인으로 확인.
@@ -1644,7 +1644,7 @@ T-03-a 는 git 이 커밋할 파일(추적 파일과 무시되지 않은 새 파
 |---|---|---|
 | Session JWT `jti` | `poppy_replay(kind='session')`, `INSERT … ON CONFLICT DO NOTHING` 의 영향 행 수로 판단 | iat + 90초 (60초 창 + 30초 여유) |
 | client assertion `jti` | `poppy_replay(kind='assertion')` | assertion `exp` 까지 |
-| 인가 코드 | `oauth_codes.used_at` 조건부 UPDATE | 60초 유효, 행은 1일 보관 |
+| 인가 코드 | `oauth_codes.used_at` 조건부 UPDATE | 10분 유효, 행은 1일 보관 |
 | 인가 요청 | `consumed_at` 조건부 UPDATE | 10분 |
 | refresh token | 회전 + 재사용 탐지 | 90일 |
 | 웹훅 | `webhook_events.event_id` PK, svix 타임스탬프 5분 | 7일 |

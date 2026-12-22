@@ -312,10 +312,6 @@ describe('authorization code (RFC 6749 §4.1.3, RFC 7636)', () => {
     const other = await app.fetch(await agent.exchangeCode(ORIGIN, a.code, a.verifier, { redirectUri: agent.redirectUris[1] }))
     expect(await other.json()).toMatchObject({ error: 'invalid_grant' })
 
-    const b = await approved()
-    tick(61)
-    expect(await (await app.fetch(await agent.exchangeCode(ORIGIN, b.code, b.verifier))).json()).toMatchObject({ error: 'invalid_grant' })
-
     const c = await approved()
     const req = await agent.formRequest(`${ORIGIN}/oauth/token`, {
       grant_type: 'authorization_code',
@@ -325,6 +321,22 @@ describe('authorization code (RFC 6749 §4.1.3, RFC 7636)', () => {
       resource: 'https://other.example',
     })
     expect(await (await app.fetch(req)).json()).toMatchObject({ error: 'invalid_target' })
+  })
+
+  it('a code lasts 10 minutes, long enough for an agent that asks its user to log in first', async () => {
+    // Muse (2026-12-22) asked for its own login between our redirect and the exchange: 65 s.
+    const muse = await approved()
+    tick(65)
+    expect((await app.fetch(await agent.exchangeCode(ORIGIN, muse.code, muse.verifier))).status).toBe(200)
+
+    const last = await approved()
+    tick(599)
+    expect((await app.fetch(await agent.exchangeCode(ORIGIN, last.code, last.verifier))).status).toBe(200)
+
+    const late = await approved()
+    tick(600)
+    const res = await app.fetch(await agent.exchangeCode(ORIGIN, late.code, late.verifier))
+    expect(await res.json()).toEqual({ error: 'invalid_grant', error_description: 'authorization code expired' })
   })
 
   it('refuses a code issued to another agent', async () => {

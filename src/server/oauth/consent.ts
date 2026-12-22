@@ -21,7 +21,10 @@ import { isScope, sortScopes, type Scope } from './scopes'
 
 // The consent step of Direct Sign-In (spec §4.2, §4.7, §10.8; design §3.3.2 steps 4-6, §8.4).
 
-export const AUTHORIZATION_CODE_TTL_SEC = 60
+// 10 minutes, RFC 6749 §4.1.2's recommended maximum. 60 s was too short: Muse asks its user to log in
+// between our redirect and the exchange (65 s on 2026-12-22). Single use, PKCE and client
+// authentication still bind the code to the agent that asked for it.
+export const AUTHORIZATION_CODE_TTL_SEC = 600
 const log = createLogger('oauth')
 
 export interface ConsentDeps {
