@@ -58,8 +58,11 @@ jobs:
           for v in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
             if [ -z "${!v}" ]; then echo "::error::$v is not set"; exit 1; fi
           done
+          # APP_* are this deployment's own runtime env, shown at GET /api/version.
           url=$(pnpm dlx vercel@69.6.1 deploy --prod --yes --token "$VERCEL_TOKEN" \
-            --meta githubTag="$GITHUB_REF_NAME" --meta githubCommitSha="$GITHUB_SHA")
+            --meta githubTag="$GITHUB_REF_NAME" --meta githubCommitSha="$GITHUB_SHA" \
+            --env APP_VERSION="$GITHUB_REF_NAME" --env APP_COMMIT_SHA="$GITHUB_SHA" \
+            --env APP_DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)")
           echo "deployed $GITHUB_REF_NAME ($GITHUB_SHA): $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Smoke check
@@ -71,3 +74,6 @@ jobs:
           doc=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$ORIGIN/.well-known/poppy.json")
           echo "$doc" | grep -q "\"domain\":\"$host\"" || { echo "::error::poppy.json does not name $host"; exit 1; }
           echo "poppy.json ok at $ORIGIN" | tee -a "$GITHUB_STEP_SUMMARY"
+          ver=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$ORIGIN/api/version")
+          echo "$ver" | grep -q "\"version\":\"$GITHUB_REF_NAME\"" || { echo "::error::$ORIGIN/api/version is not $GITHUB_REF_NAME: $ver"; exit 1; }
+          echo "version ok: $ver" | tee -a "$GITHUB_STEP_SUMMARY"

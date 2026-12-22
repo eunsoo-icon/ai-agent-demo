@@ -112,6 +112,11 @@ const schema = z.object({
     }, 'must be a JSON object of URL -> file path')
     .optional(),
   IDENTITY_HMAC_KEYS: hmacKeys.optional(),
+  // Set per deployment by the release workflow (`vercel deploy --env`), shown at GET /api/version.
+  // Loose on purpose: any `v*` tag the workflow accepts must not stop the app from booting.
+  APP_VERSION: z.string().max(64).optional(),
+  APP_COMMIT_SHA: z.string().regex(/^[0-9a-f]{40}$/, 'must be a full git commit SHA').optional(),
+  APP_DEPLOYED_AT: z.string().datetime().optional(),
 })
 
 export type Env = z.infer<typeof schema>
