@@ -89,3 +89,10 @@ test('the consent page is not framed or cached', async ({ page }) => {
   expect(res?.headers()['content-security-policy']).toContain("frame-ancestors 'none'")
   expect(res?.headers()['cache-control']).toContain('no-store')
 })
+
+test('the footer shows the running version and links to its record', async ({ page }) => {
+  await page.goto(`${E2E_ORIGIN}/ko`)
+  // The E2E server is not a release build, so it says "dev", like GET /api/version.
+  const link = page.getByRole('contentinfo').getByRole('link', { name: 'dev', exact: true })
+  await expect(link).toHaveAttribute('href', '/api/version')
+})

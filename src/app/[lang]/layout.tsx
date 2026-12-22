@@ -2,8 +2,10 @@ import type { Metadata } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { Suspense } from 'react'
 
 import { LanguageSwitcher } from '@/components/LanguageSwitcher'
+import { VersionTag } from '@/components/VersionTag'
 import { getDictionary } from '@/i18n/dictionary'
 import { isLocale, LOCALES } from '@/i18n/locales'
 
@@ -43,6 +45,10 @@ export default async function RootLayout({ children, params }: LayoutProps<'/[la
         {children}
         <footer className="mx-auto mt-auto w-full max-w-2xl px-6 py-6 text-xs text-zinc-500">
           {dict.me.pointsNote} · <Link href="/docs/agents">For agents</Link>
+          <Suspense fallback={null}>
+            {' · '}
+            <VersionTag />
+          </Suspense>
         </footer>
       </body>
     </html>

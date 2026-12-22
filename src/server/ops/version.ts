@@ -24,3 +24,8 @@ export function versionInfo(env: Pick<Env, 'APP_VERSION' | 'APP_COMMIT_SHA' | 'A
 export function handleVersion(env: Parameters<typeof versionInfo>[0]): Response {
   return Response.json(versionInfo(env), { headers: { 'Cache-Control': 'no-store' } })
 }
+
+/** The footer's short form: the tag and, when known, the first 7 characters of the commit. */
+export function versionLabel(info: Pick<VersionInfo, 'version' | 'commit'>): string {
+  return info.commit ? `${info.version} (${info.commit.slice(0, 7)})` : info.version
+}

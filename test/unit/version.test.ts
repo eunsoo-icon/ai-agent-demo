@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { parseEnv } from '@/server/config/env'
-import { handleVersion, versionInfo } from '@/server/ops/version'
+import { handleVersion, versionInfo, versionLabel } from '@/server/ops/version'
 
 const SHA = 'c388ec0a1b2c3d4e5f60718293a4b5c6d7e8f901'
 
@@ -25,5 +25,10 @@ describe('GET /api/version', () => {
   it('rejects a value that is not a full commit SHA or an ISO time', () => {
     expect(() => parseEnv({ APP_COMMIT_SHA: 'c388ec0' })).toThrow('APP_COMMIT_SHA')
     expect(() => parseEnv({ APP_DEPLOYED_AT: 'yesterday' })).toThrow('APP_DEPLOYED_AT')
+  })
+
+  it('the footer shows the tag and the short commit, or just "dev"', () => {
+    expect(versionLabel({ version: 'v0.1.2', commit: SHA })).toBe('v0.1.2 (c388ec0)')
+    expect(versionLabel({ version: 'dev', commit: null })).toBe('dev')
   })
 })
