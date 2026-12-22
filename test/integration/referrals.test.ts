@@ -8,6 +8,7 @@ import { assertNoDuplicateMembers } from '@/server/http/json'
 import { approveConsent } from '@/server/oauth/consent'
 import { adjustPoints } from '@/server/ops/points'
 import { leaderboard, pointsHistory } from '@/server/points/service'
+import { webQuests } from '@/server/quests/service'
 import { settleReferral } from '@/server/referrals/service'
 
 import { FakeAgent, readCallback, type TokenSet } from '../fake-agent/agent'
@@ -226,6 +227,19 @@ describe('reward (FR-REF-03, design §7.2)', () => {
     expect(q.rewardPaidPoints).toBe(100)
     const types = (await app.deps.db.select({ t: auditEvents.eventType }).from(auditEvents)).map((r) => r.t)
     expect(types).toEqual(expect.arrayContaining(['referral.attributed', 'referral.rewarded']))
+  })
+
+  it('the referral quest shows done on the web as in the API once a referral paid (2026-12-22)', async () => {
+    const { alice, bob } = await referredPair()
+    const [account] = await app.deps.db.select().from(accounts).where(eq(accounts.subjectId, await subjectOf(alice.access_token)))
+    const shown = async () => {
+      const web = (await webQuests(app.deps.db, new Date(now * 1000), account.id)).find((q) => q.quest.id === 'referral')!
+      const api = ((await (await call('GET', '/api/v1/quests', alice.access_token)).json()) as { quests: { id: string; my_status: string }[] }).quests
+      return { web: web.status, api: api.find((q) => q.id === 'referral')!.my_status }
+    }
+    expect(await shown()).toEqual({ web: 'not_joined', api: 'not_joined' })
+    expect((await join(bob.access_token)).status).toBe(200)
+    expect(await shown()).toEqual({ web: 'confirmed', api: 'confirmed' })
   })
 
   it('stays attributed until the referee confirms a quest other than sign-up', async () => {

@@ -160,8 +160,7 @@ async function Me({ lang, searchParams }: { lang: Locale; searchParams: PageProp
 }
 
 function QuestItem({ item, lang, dict }: { item: WebQuest; lang: Locale; dict: Dictionary }) {
-  const { quest, reason, participation: p } = item
-  const status = p?.status ?? 'not_joined'
+  const { quest, reason, status, participation: p } = item
   const retry = status === 'failed' && p !== null && isRetryable(p)
   const canJoin = quest.kind === 'onchain' && reason === null && (status === 'not_joined' || retry)
   return (

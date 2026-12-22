@@ -12,6 +12,7 @@ import { appDeps } from '@/server/context'
 import type { Db } from '@/server/db/client'
 import { participations } from '@/server/db/schema'
 import { isRetryable, type Participation } from '@/server/quests/reconcile'
+import { statusesFor } from '@/server/quests/service'
 import { publicQuest } from '@/server/quests/web'
 import { currentWebSession, sessionAccount } from '@/server/web/session'
 
@@ -43,7 +44,7 @@ async function Quest({ params }: { params: PageProps<'/[lang]/quests/[questId]'>
   const session = await currentWebSession()
   const account = session ? await sessionAccount(session) : null
   const p = account ? await myParticipation(deps.db, account.id, q.id) : null
-  const status = p ? p.status : 'not_joined'
+  const status = account ? ((await statusesFor(deps.db, account.id, [q.id])).get(q.id) ?? 'not_joined') : 'not_joined'
   const retry = p !== null && p.status === 'failed' && isRetryable(p)
   const canJoin = account !== null && q.kind === 'onchain' && q.reason === null && (p === null || retry)
   const date = new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeZone: 'Asia/Seoul' })

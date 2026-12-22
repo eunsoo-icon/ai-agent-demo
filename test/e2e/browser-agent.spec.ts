@@ -84,6 +84,8 @@ test('browser agent: referral link, web sign-up, join on the quest page, points,
   await expect(page.getByText('150', { exact: true })).toBeVisible()
   await expect(page.getByRole('row').filter({ hasText: en.history.reasons.referral_reward })).toHaveCount(1)
   await expect(page.getByText(fill(en.referral.counts, '1').replace('{rewarded}', '1'))).toBeVisible()
+  // ...and the referral quest card says done, not "not joined" (it has no participation row).
+  await expect(page.getByRole('listitem').filter({ hasText: 'Invite a friend' }).getByText(en.quests.status.confirmed, { exact: true })).toBeVisible()
 
   // Both are on the leaderboard, by handle only.
   await friend.getByRole('link', { name: en.nav.leaderboard }).click()

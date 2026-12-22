@@ -86,8 +86,11 @@ export function toQuestDto(q: QuestRow, now: Date, myStatus?: MyStatus): QuestDt
   }
 }
 
-/** Participation status per quest for one account, for `my_status` (design §10.3). */
-async function statusesFor(db: Db, accountId: string, questIds: string[]): Promise<Map<string, MyStatus>> {
+/**
+ * Participation status per quest for one account: `my_status` in the API (design §10.3) and the
+ * status the web pages show. The one place that knows a referral quest has no participation rows.
+ */
+export async function statusesFor(db: Db, accountId: string, questIds: string[]): Promise<Map<string, MyStatus>> {
   if (questIds.length === 0) return new Map()
   const rows = await db
     .select({ questId: participations.questId, status: participations.status })
@@ -129,16 +132,21 @@ export async function getQuest(db: Db, id: string, now: Date, accountId?: string
 export interface WebQuest {
   quest: QuestRow
   reason: QuestDto['unavailable_reason']
+  /** What the page shows, the same as the API's `my_status`. */
+  status: MyStatus
+  /** The row behind an on-chain quest (tx hash, retry), null for others and before joining. */
   participation: typeof participations.$inferSelect | null
 }
 
-/** Published quests with this account's participation, for the web page (design §8.1 /me). */
+/** Published quests with this account's status and participation, for the web page (design §8.1 /me). */
 export async function webQuests(db: Db, now: Date, accountId: string): Promise<WebQuest[]> {
   const rows = await db.select().from(quests).where(ne(quests.status, 'draft')).orderBy(asc(quests.startsAt), asc(quests.id))
+  const statuses = await statusesFor(db, accountId, rows.map((q) => q.id))
   const mine = await db.select().from(participations).where(eq(participations.accountId, accountId))
   return rows.map((q) => ({
     quest: q,
     reason: unavailableReason(q, now),
+    status: statuses.get(q.id) ?? 'not_joined',
     participation: mine.find((p) => p.questId === q.id) ?? null,
   }))
 }
