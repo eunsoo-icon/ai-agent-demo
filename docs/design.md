@@ -82,7 +82,7 @@
 | ID | 요약 | 설계 절 |
 |---|---|---|
 | NFR-SEC-01 | 임의 트랜잭션 경로 없음 | §6.2, §11.1 |
-| NFR-SEC-02 | 지갑 서비스 정책으로 강제 | §5.3, §5.4, §11.1 |
+| NFR-SEC-02 | Privy Wallet policy 로 강제 | §5.3, §5.4, §11.1 |
 | NFR-SEC-03 | 비밀값 비보관, 교체 절차 | §12.4, §12.5, §11.1 |
 | NFR-SEC-04 | 시빌 한도 | §11.2 |
 | NFR-SEC-05 | 리플레이 방지 | §11.3 |
@@ -534,7 +534,7 @@ Direct Sign-In 만 제공한다 (규격 §4.2). 이전 초안 §4.3 을 재료�
 - 확장을 쓰더라도 "에이전트 승인(agent approval)", 즉 사용자가 미리 준 지시에 따라 에이전트가 승인하는 방식도 정의돼 있다 (Ops §5).
 - 따라서 **규격은 건별 승인을 요구하지 않는다.** D-07(로그인 시 1회 동의, 이후 정책 범위 안 자동 실행)을 유지하고, `operations` 확장을 게시하지 않는다.
 
-이 결정의 보상 통제: (1) 동의 화면에서 `quests:execute` 를 irreversible 로 표시하고 실행 내용을 설명한다, (2) 실행 내용은 서버 템플릿으로 고정된다, (3) 지갑 정책이 테스트넷·허용 컨트랙트·value 0 으로 제한한다. 메인넷 확장 시 재검토한다 (FR-INT-10).
+이 결정의 보상 통제: (1) 동의 화면에서 `quests:execute` 를 irreversible 로 표시하고 실행 내용을 설명한다, (2) 실행 내용은 서버 템플릿으로 고정된다, (3) Privy Wallet policy 가 테스트넷·허용 컨트랙트·value 0 으로 제한한다. 메인넷 확장 시 재검토한다 (FR-INT-10).
 
 ### 3.9 UC-01 첫 가입 시퀀스
 
@@ -622,7 +622,7 @@ MVP 에서 제공하지 않는다. 추가할 때는 규격 §7 의 MCP 규칙에
 - **사용자 식별자 연결 (FR-ACC-03)**: signed-in 요청에서 세션 검증이 끝나면 `agent_identities(client_id, poppy_user_id, agent_id, account_id)` 를 upsert 한다. Poppy User ID 는 에이전트가 회사마다 다르게 주는 가명이다 (규격 §5.1). 한 계정에 여러 에이전트(client_id)와 여러 User ID 가 연결될 수 있다.
 - **목록 화면 (FR-ACC-04)**: 가이드(Account settings) 권고대로 에이전트 이름, client_id 도메인, 로고, 허용 scope, 마지막 사용 시각을 보여 준다. 이름과 로고는 에이전트가 스스로 정한 값이므로 도메인을 함께 보여 준다.
 - **해제 (UC-05)**: "연결 끊기" → 해당 client_id 의 모든 grant 폐기, access token 즉시 무효, `agent_identities` 는 이력으로 남긴다(탈퇴 시 삭제). 감사 로그 `agent.disconnected`.
-- **위임 서명과의 관계**: 서버 signer 는 계정(지갑) 단위이고 에이전트 단위가 아니다. 에이전트를 끊어도 signer 는 남는다. 그 에이전트의 요청은 토큰 단계에서 거부되므로 UC-05 의 "그 에이전트 요청으로는 더 이상 실행되지 않는다" 를 만족한다. 다만 이 거부는 **우리 서버가** 강제한다. 지갑 정책이 강제하는 것은 실행 범위(컨트랙트·체인·value)다 (Q-10 결정).
+- **위임 서명과의 관계**: 서버 signer 는 계정(지갑) 단위이고 에이전트 단위가 아니다. 에이전트를 끊어도 signer 는 남는다. 그 에이전트의 요청은 토큰 단계에서 거부되므로 UC-05 의 "그 에이전트 요청으로는 더 이상 실행되지 않는다" 를 만족한다. 다만 이 거부는 **우리 서버가** 강제한다. Privy Wallet policy 가 강제하는 것은 실행 범위(컨트랙트·체인·value)다 (Q-10 결정).
 
 ### 4.4 탈퇴 (FR-ACC-05, UC-07, D-12)
 
@@ -678,6 +678,8 @@ sequenceDiagram
 
 ## 5. 지갑과 위임 서명
 
+> **용어**: Privy Wallet policy 는 Privy 가 지갑 서명 요청마다 평가하는 규칙 묶음이다. 규칙에 맞는 요청만 허용하고 나머지는 거부한다(기본 거부). 우리 서버의 위임 signer 에 붙어 있고, 이름은 `agent-quest-signer-v1`, 정의는 `config/privy-policy.ts` 다(§5.3). Privy 대시보드의 Policies 에서 볼 수 있다. 이 문서에서 맥락이 분명한 곳은 줄여서 "정책" 이라고 쓴다("signer 정책", "정책 owner" 등). §3·§11 의 "에이전트 허용 정책" 은 Poppy 클라이언트 허용 목록으로, 이것과 다르다. 동의 화면 문구(§5.4)는 사용자용이라 "지갑 서비스 정책" 을 그대로 쓴다.
+
 ### 5.1 지갑 서비스 선택 (C-01, A-03)
 
 | 확인 항목 | Privy | Web3Auth (MetaMask Embedded Wallets) |
@@ -693,11 +695,11 @@ sequenceDiagram
 
 **선택: Privy.** 근거:
 
-1. NFR-SEC-02 의 "지갑 서비스 정책으로 강제" 를 서비스 기능 하나(정책 엔진)로 만족한다.
+1. NFR-SEC-02 의 "지갑 서비스의 정책으로 강제" 를 Privy Wallet policy(정책 엔진) 하나로 만족한다.
 2. 로그인, 지갑, signer, 정책, 가스 대납, 내보내기를 한 공급자로 끝낸다. 1인 운영(NFR-OPS-01)에 맞다.
 3. Web3Auth 는 서버 서명을 하려면 서버가 키를 받거나(FR-WAL-01 위반) Smart Accounts Kit + 번들러 + 페이마스터를 따로 조합해야 한다.
 
-트레이드오프: Privy 정책 엔진의 실제 평가 결과는 Privy 를 믿어야 한다(TEE 주장). 온체인 caveat 만큼 공개 검증 가능하지는 않다. 대신 §13.2 레벨 3 의 실연동 테스트로 거부 동작을 직접 확인한다. Privy 무료 플랜에서 이 기능들이 모두 열려 있는지는 미확인이다 (U-05). 막히면 대안은 Web3Auth + Smart Accounts Kit delegation 이다 (§16.3).
+트레이드오프: Privy Wallet policy 엔진의 실제 평가 결과는 Privy 를 믿어야 한다(TEE 주장). 온체인 caveat 만큼 공개 검증 가능하지는 않다. 대신 §13.2 레벨 3 의 실연동 테스트로 거부 동작을 직접 확인한다. Privy 무료 플랜에서 이 기능들이 모두 열려 있는지는 미확인이다 (U-05). 막히면 대안은 Web3Auth + Smart Accounts Kit delegation 이다 (§16.3).
 
 ### 5.2 키와 소유 구조
 
@@ -710,7 +712,7 @@ sequenceDiagram
 
 정책에 owner 를 두는 이유: 서버가 침해돼 앱 시크릿과 signer 키가 함께 새도 정책을 넓힐 수 없게 하기 위해서다 (NFR-SEC-02 의 "서버 코드 버그만으로는 범위를 넘을 수 없다" 를 침해 상황까지 넓힌다).
 
-### 5.3 정책 정의 (FR-WAL-03)
+### 5.3 Privy Wallet policy 정의 (FR-WAL-03)
 
 원본은 `config/privy-policy.ts` 의 `buildSignerPolicy()` 다. P1 검증 스크립트가 이것으로 정책을 만들고(owner = 정책 관리자 key quorum), 원격 정책과 규칙을 비교한다. 운영용 `scripts/privy-setup.ts`(P3)도 같은 함수를 쓴다.
 
@@ -722,7 +724,7 @@ sequenceDiagram
 - 함수 고정: Privy 에는 문서화된 "함수 이름" 필드가 없다. `mint()` 는 calldata 길이 4(선택자만)로 고정한다. Badge 의 다른 상태 변경 함수는 모두 인자가 있어 길이가 달라 어느 규칙에도 맞지 않는다. `demoSwap` 은 길이 36과 ABI 디코딩 조건으로 고정한다.
 - **P1 실측 (2026-12-20)**: 컨트랙트 배포 후 아래 요청은 `400 policy_violation` 으로 거부됐다 (T-02-a). 허용 목록 밖 주소, 다른 체인(Ethereum Sepolia), Badge `setApprovalForAll`, `personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `eth_sign7702Authorization`. 같은 idempotency key 로 다시 보내도 결과가 같았다.
 - Privy 는 정책보다 시뮬레이션을 먼저 돌린다. 대상 컨트랙트가 revert 하는 요청(Badge `transferFrom`, demoSwap 금액 상한 초과, DEX 주소로 `mint`)은 정책 판단 전에 `execution reverted` 로 막힌다. 컨트랙트가 없던 배포 전에는 같은 요청이 `policy_violation` 이었다. 그래서 T-02-a 는 "정책 거부" 와 "시뮬레이션 거부" 를 나눠 판정하고, 정책 쪽 함수 고정은 시뮬레이션이 성공하는 요청(`setApprovalForAll`)으로 본다.
-- **P1 실측: `value` 조건은 효력이 없다.** `value` 가 `lte "0"`, `eq "0"`, `eq "0x0"`, `lt "1"` 인 ALLOW 조건은 모두 value 1 wei 와 1 ETH 요청을 통과시켰다. `gt "0"` 은 ALLOW 조건으로는 의도대로 평가됐지만, 같은 조건의 DENY 규칙은 value 가 있는 요청을 막지 못했다. 정책을 갱신하고 20초를 기다린 뒤 원격 정책을 다시 읽어 확인했으므로 반영 지연 때문은 아니다. 그래서 **"자산 이동 없음" 은 지갑 정책이 아니라 컨트랙트로 강제한다.** 허용 목록의 두 컨트랙트는 payable 함수, 소유자, 업그레이드 경로가 모두 없어서 value 가 붙은 호출은 되돌려진다 (forge `test_rejectsValue`). `to` 허용 목록은 정책이 강제하므로, 서버 코드에 버그가 있어도 value 를 받을 수 있는 다른 주소로는 보낼 수 없다. 조건은 Privy 가 평가기를 고치면 효력이 생기도록 남겨 두되, 이 조건에 기대지 않는다. requirements v1.2 FR-WAL-03 이 이 방식을 요구사항으로 반영했다 (§16.3 U-02).
+- **P1 실측: `value` 조건은 효력이 없다.** `value` 가 `lte "0"`, `eq "0"`, `eq "0x0"`, `lt "1"` 인 ALLOW 조건은 모두 value 1 wei 와 1 ETH 요청을 통과시켰다. `gt "0"` 은 ALLOW 조건으로는 의도대로 평가됐지만, 같은 조건의 DENY 규칙은 value 가 있는 요청을 막지 못했다. 정책을 갱신하고 20초를 기다린 뒤 원격 정책을 다시 읽어 확인했으므로 반영 지연 때문은 아니다. 그래서 **"자산 이동 없음" 은 Privy Wallet policy 가 아니라 컨트랙트로 강제한다.** 허용 목록의 두 컨트랙트는 payable 함수, 소유자, 업그레이드 경로가 모두 없어서 value 가 붙은 호출은 되돌려진다 (forge `test_rejectsValue`). `to` 허용 목록은 정책이 강제하므로, 서버 코드에 버그가 있어도 value 를 받을 수 있는 다른 주소로는 보낼 수 없다. 조건은 Privy 가 평가기를 고치면 효력이 생기도록 남겨 두되, 이 조건에 기대지 않는다. requirements v1.2 FR-WAL-03 이 이 방식을 요구사항으로 반영했다 (§16.3 U-02).
 
 
 - 규칙이 없는 메서드(`personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `exportPrivateKey` 등)는 모두 거부된다 (Privy "Policies overview": "If a policy is set on a wallet, the policy must include a rule for any RPC methods ... that the wallet intends to use").
@@ -1573,7 +1575,7 @@ Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 S
 | ID | 대응 | 검증 테스트 (모두 자동, 레벨은 §13.1) |
 |---|---|---|
 | NFR-SEC-01 임의 트랜잭션 경로 없음 | 실행 입력은 `(accountId, questId)` 뿐, 본문 strict 검증, 템플릿 고정 (§6.2), Privy 지갑 클라이언트 import 는 실행기 한 파일로 제한, 서버에 LLM 없음 | T-01-a 템플릿 레지스트리 테스트: 모든 템플릿의 `to` 가 허용 목록, `value=0x0`, `chainId=84532`. T-01-b 속성 기반 테스트: 임의 JSON 본문·헤더로 POST 해도 실행기에 전달되는 tx 가 템플릿 출력과 바이트 단위로 같거나 400. T-01-c 아키텍처 테스트: ESLint 규칙 위반 파일이 0개 (규칙을 끄면 실패하는지 확인). T-01-d 퀘스트 설명에 주입 문구를 넣어도 tx 가 같다 |
-| NFR-SEC-02 지갑 정책 강제 | Privy 정책 기본 거부 + 허용 목록 (§5.3), 정책 owner 분리 (§5.2), signer 정책 연결 서버 확인 (§5.4) | T-02-a (live) 테스트 스크립트가 앱 코드를 거치지 않고 우리 signer 키로 Privy API 를 직접 호출해 허용 밖 주소, value > 0, 다른 체인, 다른 함수, `personal_sign` 을 요청하면 Privy 가 거부한다. 다른 함수는 시뮬레이션이 성공하는 호출(`setApprovalForAll`)로 정책 거부를 보고, revert 하는 호출은 시뮬레이션 거부(`execution reverted`)도 통과로 친다(§5.3). 단 value > 0 은 Privy 가 막지 못하므로(§5.3) forge `test_rejectsValue` 와 배포 후 실연동 revert 확인으로 대신 검증한다. 앱의 템플릿 검사가 없는 상황, 즉 "서버 코드가 틀린 경우" 를 재현한다. T-02-b (live) 원격 정책이 `config/privy-policy.ts` 의 `buildSignerPolicy()` 결과와 같다. T-02-c (live) 앱 시크릿 + signer 키만으로 정책 수정 시도가 거부된다. T-02-d (integration) signer 정책 목록이 다르면 계정 생성과 실행이 거부된다 |
+| NFR-SEC-02 Privy Wallet policy 강제 | Privy Wallet policy 기본 거부 + 허용 목록 (§5.3), 정책 owner 분리 (§5.2), signer 정책 연결 서버 확인 (§5.4) | T-02-a (live) 테스트 스크립트가 앱 코드를 거치지 않고 우리 signer 키로 Privy API 를 직접 호출해 허용 밖 주소, value > 0, 다른 체인, 다른 함수, `personal_sign` 을 요청하면 Privy 가 거부한다. 다른 함수는 시뮬레이션이 성공하는 호출(`setApprovalForAll`)로 정책 거부를 보고, revert 하는 호출은 시뮬레이션 거부(`execution reverted`)도 통과로 친다(§5.3). 단 value > 0 은 Privy 가 막지 못하므로(§5.3) forge `test_rejectsValue` 와 배포 후 실연동 revert 확인으로 대신 검증한다. 앱의 템플릿 검사가 없는 상황, 즉 "서버 코드가 틀린 경우" 를 재현한다. T-02-b (live) 원격 정책이 `config/privy-policy.ts` 의 `buildSignerPolicy()` 결과와 같다. T-02-c (live) 앱 시크릿 + signer 키만으로 정책 수정 시도가 거부된다. T-02-d (integration) signer 정책 목록이 다르면 계정 생성과 실행이 거부된다 |
 | NFR-SEC-03 비밀값 비보관·교체 | 비밀값은 Vercel 환경변수와 운영자 비밀번호 관리자에만, `.env*` gitignore (시제품 유지), 교체 절차 (§12.5) | T-03-a 저장소 스캔 테스트: PEM 블록, 64자리 hex 개인키, `PRIVY_APP_SECRET` 형태 문자열이 추적 파일에 없다 (테스트 픽스처 디렉토리 제외, 픽스처는 테스트 전용 키임을 이름으로 표시). T-03-b 부팅 시 env 검증: 운영 환경에서 테스트 모드 변수가 있으면 기동 실패. T-03-c 로그 마스킹: `Authorization`, `Poppy-Session`, `Cookie`, 토큰 패턴이 로그에 남지 않는다 |
 | NFR-SEC-04 시빌 한도 | §11.2 | T-04-a 각 한도 키별로 한도+1 번째 요청이 429 와 정수 `Retry-After` 를 받는다. T-04-b 서명 검증 전 요청은 client_id 카운터를 올리지 않는다 (가이드: Rate limits). T-04-c 추천인 상한, 퀘스트 보상 한도, 계정당 일일 실행 한도. T-04-d 같은 Google subject 로 탈퇴 후 재가입하면 가입 보상이 없고 추천 귀속이 거부된다. `withdrawn_identities` 스키마에 다른 테이블을 가리키는 컬럼이 없다 |
 | NFR-SEC-05 리플레이 방지 | §11.3 | T-05-a 같은 Session JWT 재전송 → `invalid_session` (시제품 테스트를 DB 저장소로 옮김, 두 인스턴스를 흉내 낸 두 검증기에서도 거부). T-05-b assertion jti 재사용 → `invalid_client`. T-05-c 인가 코드 재사용 → `invalid_grant` + grant 폐기. T-05-d 회전된 refresh token 재사용 → grant 폐기. T-05-e 웹훅 event_id 중복 무시, 서명 불일치·오래된 타임스탬프 거부 |
@@ -1824,7 +1826,7 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | 단위 | vitest | 세션 검증, assertion 검증, PKCE, scope, 템플릿, 상태 전이, 한도 계산, i18n 키 | 없음 | `pnpm test` (셀프체크) |
 | 통합 | vitest + PGlite | 서비스 함수 + DB 트리거·제약, OAuth 전 과정, 참여·원장·추천, 탈퇴 | Fake IdentityProvider, Fake WalletService, (선택) Anvil | `pnpm test` |
 | E2E | Playwright + `next dev` + 가짜 에이전트 CLI | UC-01~07 브라우저 흐름, FR-INT-08 | Fake Identity/Wallet + Anvil | `pnpm test:e2e` |
-| 실연동 | vitest (`test/live`) | Privy 정책 거부, 스폰서 실행, 웹훅, signer 구성, Base Sepolia 확인 | Privy, Base Sepolia | `pnpm test:live` (수동, 비용·한도 고려) |
+| 실연동 | vitest (`test/live`) | Privy Wallet policy 거부, 스폰서 실행, 웹훅, signer 구성, Base Sepolia 확인 | Privy, Base Sepolia | `pnpm test:live` (수동, 비용·한도 고려) |
 
 ### 13.2 가짜 에이전트 (SC-02)
 
@@ -2142,7 +2144,7 @@ Q-02 만 기본안과 다르게 정했고, 나머지는 기본안대로다. 요�
 | Q-07 | FR-OPS-02 는 관리 화면 없이 스크립트 리포트로 충분한가? | FR-OPS-02 | 스크립트 리포트 | §12.3 |
 | Q-08 | 퀘스트별 포인트, 총 보상 한도, 추천인당 상한, 가스 예산의 초기 수치 | FR-QST-06, FR-REF-03, FR-OPS-04 | **결정 (2026-12-21)**, `config/quests.ts`. 퀘스트당 약 1,000회 완료 기준. 보상/총 한도: 가입 50/50,000, 배지 100/100,000, 스왑 150/150,000, 추천 100/50,000(추천인당 10명). 가스 예산: 배지·스왑 각 0.01 ETH (P4 실측: 대납 swap 1회 약 3.7e11 wei, §15 P4) | §6.1 |
 | Q-09 | 실사용 에이전트가 Device Sign-In 만 지원하면 추가할까? | FR-INT-04, A-01 | MVP 는 Direct 만. P6 실사용 결과로 판단 | §2.3 K-03 |
-| Q-10 | 에이전트별 철회(UC-05)는 우리 서버가 토큰 단계에서 막고, 지갑 정책은 계정 단위 범위만 강제한다. NFR-SEC-02 의 범위를 이렇게 이해해도 될까? | UC-05, NFR-SEC-02 | 그렇게 이해한다. 에이전트마다 별도 signer·정책을 두는 방식은 복잡도에 비해 이득이 작다 | §4.3 |
+| Q-10 | 에이전트별 철회(UC-05)는 우리 서버가 토큰 단계에서 막고, Privy Wallet policy 는 계정 단위 범위만 강제한다. NFR-SEC-02 의 범위를 이렇게 이해해도 될까? | UC-05, NFR-SEC-02 | 그렇게 이해한다. 에이전트마다 별도 signer·정책을 두는 방식은 복잡도에 비해 이득이 작다 | §4.3 |
 | Q-11 | 탈퇴한 사용자의 포인트를 리더보드에서 뺄까, "탈퇴한 사용자" 로 남길까? | FR-RWD-01, FR-RWD-03 | 리더보드에서 뺀다. 원장 행은 그대로 둔다 | §4.4 |
 | Q-12 | 웹 화면에서 사용자가 탈퇴 없이 서버 서명 위임만 끄는 기능이 필요한가? | FR-WAL-02, FR-WAL-05 | MVP 범위 밖 (Could) | — |
 | Q-13 | signer 키 하나가 quorum 을 통제하므로 키 유출 시 quorum 탈취가 가능하다(P1 발견). 어떻게 대응할까? | NFR-SEC-02, NFR-SEC-03 | 감시로 대응: cron 과 실행 중 401 에서 quorum 을 대조하고, 다르면 긴급 중지 (2026-12-20 사용자 결정) | §12.5, §6.5 |
