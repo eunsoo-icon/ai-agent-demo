@@ -9,7 +9,7 @@ import { LIMITS } from '../../../config/limits'
 import { sha256 } from '@/server/crypto'
 import { oauthAccessTokens, oauthCodes, oauthGrants, oauthRefreshTokens, poppyClients } from '@/server/db/schema'
 import { ApiError } from '@/server/http/errors'
-import { createLogger } from '@/server/log'
+import { createLogger, type LogFields } from '@/server/log'
 import type { PoppyDeps } from '@/server/poppy/request'
 import { PgReplayStore } from '@/server/poppy/stores'
 import { enforce } from '@/server/ratelimit/limiter'
@@ -172,13 +172,44 @@ async function refresh(form: URLSearchParams, clientId: string, deps: PoppyDeps)
   })
 }
 
+/**
+ * The shape of a token request for the log: which parameters came, never their secret values
+ * (code, code_verifier, client_assertion, refresh_token). Field names avoid the logger's secret-name
+ * patterns so the booleans stay readable.
+ */
+export function describeTokenRequest(request: Request, form: URLSearchParams | null): LogFields {
+  const fields: LogFields = {
+    contentType: request.headers.get('content-type'),
+    dpopProof: request.headers.has('dpop'),
+    authScheme: request.headers.get('authorization')?.split(' ')[0] ?? null,
+  }
+  if (!form) return fields
+  return {
+    ...fields,
+    params: [...new Set(form.keys())].sort(),
+    grantType: form.get('grant_type'),
+    resource: form.getAll('resource'),
+    redirectUri: form.get('redirect_uri'),
+    clientIdParam: form.get('client_id'),
+    clientAssertionType: form.get('client_assertion_type'),
+    scope: form.get('scope'),
+  }
+}
+
 export async function handleToken(request: Request, deps: PoppyDeps): Promise<Response> {
-  const form = await readForm(request)
-  const clientId = await authenticateClient(form, deps)
-  const grantType = one(form, 'grant_type')
-  if (grantType === 'authorization_code') return exchangeCode(form, clientId, deps)
-  if (grantType === 'refresh_token') return refresh(form, clientId, deps)
-  throw new OAuthError('unsupported_grant_type', 'grant_type must be authorization_code or refresh_token')
+  let fields = describeTokenRequest(request, null)
+  try {
+    const form = await readForm(request)
+    fields = describeTokenRequest(request, form)
+    const clientId = await authenticateClient(form, deps)
+    fields.client = clientId
+    const grantType = one(form, 'grant_type')
+    if (grantType === 'authorization_code') return await exchangeCode(form, clientId, deps)
+    if (grantType === 'refresh_token') return await refresh(form, clientId, deps)
+    throw new OAuthError('unsupported_grant_type', 'grant_type must be authorization_code or refresh_token')
+  } finally {
+    log.info('token request', fields)
+  }
 }
 
 /**

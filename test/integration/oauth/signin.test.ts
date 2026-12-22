@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import { exportJWK, importJWK } from 'jose'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { QuestDefinition } from '../../../config/quests'
 
@@ -338,6 +338,65 @@ describe('authorization code (RFC 6749 §4.1.3, RFC 7636)', () => {
     expect(await res.json()).toMatchObject({ error: 'invalid_request' })
     const json = await app.fetch(new Request(`${ORIGIN}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }))
     expect(await json.json()).toMatchObject({ error: 'invalid_request' })
+  })
+
+  describe('token request log (diagnosing an agent that stops after consent)', () => {
+    let lines: string[]
+    beforeEach(() => {
+      lines = []
+      vi.spyOn(console, 'info').mockImplementation((line: unknown) => void lines.push(String(line)))
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    const fieldsOf = (prefix: string) => {
+      const line = lines.find((l) => l.startsWith(prefix))
+      expect(line, `no log line starting with ${prefix}`).toBeDefined()
+      return JSON.parse(line!.slice(line!.indexOf('{'))) as Record<string, unknown>
+    }
+
+    it('logs the request shape and every refusal, without code, verifier or assertion', async () => {
+      const c = await approved()
+      const req = await agent.formRequest(`${ORIGIN}/oauth/token`, {
+        grant_type: 'authorization_code',
+        code: c.code,
+        code_verifier: c.verifier,
+        redirect_uri: agent.redirectUris[0],
+        resource: `${ORIGIN}/`,
+      })
+      const assertion = new URLSearchParams(await req.clone().text()).get('client_assertion')!
+      req.headers.set('DPoP', 'eyJhbGciOiJFUzI1NiJ9.eyJodG0iOiJQT1NUIn0.c2ln')
+      expect(await (await app.fetch(req)).json()).toMatchObject({ error: 'invalid_target' })
+
+      expect(fieldsOf('[oauth] token request')).toEqual({
+        contentType: 'application/x-www-form-urlencoded',
+        dpopProof: true,
+        authScheme: null,
+        params: ['client_assertion', 'client_assertion_type', 'code', 'code_verifier', 'grant_type', 'redirect_uri', 'resource'],
+        grantType: 'authorization_code',
+        resource: [`${ORIGIN}/`],
+        redirectUri: agent.redirectUris[0],
+        clientIdParam: null,
+        clientAssertionType: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+        scope: null,
+        client: agent.clientId,
+      })
+      expect(fieldsOf('[oauth] request refused')).toMatchObject({ error: 'invalid_target' })
+      const all = lines.join('\n')
+      for (const secret of [c.code, c.verifier, assertion]) expect(all).not.toContain(secret)
+    })
+
+    it('logs a request refused before the form is read, with its content type', async () => {
+      await app.fetch(new Request(`${ORIGIN}/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }))
+      expect(fieldsOf('[oauth] token request')).toEqual({ contentType: 'application/json', dpopProof: false, authScheme: null })
+      expect(fieldsOf('[oauth] request refused')).toMatchObject({ error: 'invalid_request' })
+    })
+
+    it('logs a successful exchange too', async () => {
+      const c = await approved()
+      expect((await app.fetch(await agent.exchangeCode(ORIGIN, c.code, c.verifier))).status).toBe(200)
+      expect(fieldsOf('[oauth] token request')).toMatchObject({ grantType: 'authorization_code', client: agent.clientId, resource: [ORIGIN] })
+      expect(lines.some((l) => l.startsWith('[oauth] request refused'))).toBe(false)
+    })
   })
 })
 

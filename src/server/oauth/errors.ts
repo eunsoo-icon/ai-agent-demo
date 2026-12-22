@@ -50,7 +50,8 @@ export function withOAuthErrors<A extends unknown[]>(handler: (...args: A) => Pr
       return await handler(...args)
     } catch (err) {
       if (err instanceof OAuthError) {
-        if (err.code === 'invalid_client' || err.code === 'invalid_grant') log.info('request refused', { error: err.code, reason: err.message })
+        // Every refusal, so an agent that stops partway through sign-in can be diagnosed from logs.
+        log.info('request refused', { error: err.code, reason: err.message })
         return oauthErrorResponse(err)
       }
       log.error('unhandled error', { error: err })
