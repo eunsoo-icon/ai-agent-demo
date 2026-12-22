@@ -1,8 +1,8 @@
 // Operator quest definitions (design §6.1, FR-OPS-01). `pnpm quests:sync` writes them to the DB.
 //
 // Reward values: Q-08, decided 2026-12-21 (sized for about 1,000 completions per quest; points rank
-// only and have no money value). Quests stay `draft` (not listed to agents) until the P4 executor
-// can run them.
+// only and have no money value). All four opened on 2026-12-22 for the first demo, after the Privy
+// app moved to TEE execution (new app).
 
 export type QuestKindDef = 'signup' | 'onchain' | 'referral'
 export type QuestStatusDef = 'draft' | 'active' | 'paused' | 'ended'
@@ -26,13 +26,13 @@ export interface QuestDefinition {
   referral?: { maxRewardedPerReferrer: number }
 }
 
-const START = '2027-01-01T00:00:00+09:00'
+const START = '2026-12-22T00:00:00+09:00'
 
 export const QUESTS: QuestDefinition[] = [
   {
     id: 'signup',
     kind: 'signup',
-    status: 'draft',
+    status: 'active',
     startsAt: START,
     endsAt: null,
     rewardPoints: 50,
@@ -48,7 +48,7 @@ export const QUESTS: QuestDefinition[] = [
   {
     id: 'mint-badge',
     kind: 'onchain',
-    status: 'draft',
+    status: 'active',
     startsAt: START,
     endsAt: null,
     rewardPoints: 100,
@@ -64,7 +64,7 @@ export const QUESTS: QuestDefinition[] = [
   {
     id: 'mock-swap',
     kind: 'onchain',
-    status: 'draft',
+    status: 'active',
     startsAt: START,
     endsAt: null,
     rewardPoints: 150,
@@ -81,7 +81,7 @@ export const QUESTS: QuestDefinition[] = [
   {
     id: 'referral',
     kind: 'referral',
-    status: 'draft',
+    status: 'active',
     startsAt: START,
     endsAt: null,
     rewardPoints: 100,
