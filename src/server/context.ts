@@ -39,7 +39,10 @@ function privyClient(): PrivyClient {
 }
 
 function identityProvider(): IdentityProvider {
-  return getEnv().AUTH_PROVIDER === 'fake' ? new FakeIdentityProvider() : new PrivyIdentityProvider(privyClient())
+  const env = getEnv()
+  if (env.AUTH_PROVIDER === 'fake') return new FakeIdentityProvider()
+  if (!env.PRIVY_APP_ID) throw new Error('PRIVY_APP_ID is required')
+  return new PrivyIdentityProvider(privyClient(), env.PRIVY_APP_ID)
 }
 
 function walletService(): WalletService {

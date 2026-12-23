@@ -12,6 +12,15 @@ export const WEB_SESSION_TTL_SEC = 7 * 24 * 60 * 60
 const LAST_SEEN_UPDATE_SEC = 60
 const CLEANUP_PROBABILITY = 0.01
 
+/**
+ * The stored key covers the sign-in realm (IdentityProvider.realm: which Privy app) as well as the
+ * cookie. After a move to another Privy app the old cookies match no row, so those browsers are
+ * signed out instead of keeping a user id the new app does not know. Old rows expire and are cleaned.
+ */
+function sessionIdHash(realm: string, token: string): string {
+  return sha256(`${realm}\n${token}`)
+}
+
 /** `__Host-` needs Secure, so local http development uses a plain name (design §4.2). */
 export function webSessionCookieName(publicOrigin: string): string {
   return publicOrigin.startsWith('https://') ? '__Host-aq_session' : 'aq_session'
@@ -35,14 +44,14 @@ export interface WebSession {
 
 export async function createWebSession(
   db: Db,
-  input: { privyUserId: string; accountId: string | null },
+  input: { realm: string; privyUserId: string; accountId: string | null },
   now: Date,
   random: () => number = Math.random,
 ): Promise<string> {
   if (random() < CLEANUP_PROBABILITY) await db.delete(webSessions).where(lt(webSessions.expiresAt, now))
   const token = randomToken(32)
   await db.insert(webSessions).values({
-    idHash: sha256(token),
+    idHash: sessionIdHash(input.realm, token),
     privyUserId: input.privyUserId,
     accountId: input.accountId,
     createdAt: now,
@@ -52,9 +61,9 @@ export async function createWebSession(
   return token
 }
 
-export async function readWebSession(db: Db, token: string | undefined, now: Date): Promise<WebSession | null> {
+export async function readWebSession(db: Db, realm: string, token: string | undefined, now: Date): Promise<WebSession | null> {
   if (!token || token.length > 100) return null
-  const idHash = sha256(token)
+  const idHash = sessionIdHash(realm, token)
   const [row] = await db
     .select()
     .from(webSessions)
@@ -72,7 +81,7 @@ export async function attachAccount(db: Db, idHash: string, accountId: string): 
   await db.update(webSessions).set({ accountId }).where(eq(webSessions.idHash, idHash))
 }
 
-export async function deleteWebSession(db: Db, token: string | undefined): Promise<void> {
+export async function deleteWebSession(db: Db, realm: string, token: string | undefined): Promise<void> {
   if (!token) return
-  await db.delete(webSessions).where(eq(webSessions.idHash, sha256(token)))
+  await db.delete(webSessions).where(eq(webSessions.idHash, sessionIdHash(realm, token)))
 }

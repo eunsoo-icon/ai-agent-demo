@@ -142,8 +142,8 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
 
   const webSignIn = async (name: string): Promise<WebSession> => {
     const identity = FakeIdentityProvider.identityFor(name)
-    const t = await createWebSession(testDb.db, { privyUserId: identity.privyUserId, accountId: null }, new Date(now * 1000))
-    return (await readWebSession(testDb.db, t, new Date(now * 1000)))!
+    const t = await createWebSession(testDb.db, { realm: deps.identity.realm, privyUserId: identity.privyUserId, accountId: null }, new Date(now * 1000))
+    return (await readWebSession(testDb.db, deps.identity.realm, t, new Date(now * 1000)))!
   }
 
   return {

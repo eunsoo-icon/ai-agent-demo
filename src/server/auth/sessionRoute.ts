@@ -53,7 +53,7 @@ export async function handleCreateWebSession(request: Request, deps: WebSessionD
   const account = await findAccountByPrivyUser(deps.db, identity.privyUserId)
   const sessionToken = await createWebSession(
     deps.db,
-    { privyUserId: identity.privyUserId, accountId: account?.id ?? null },
+    { realm: deps.identity.realm, privyUserId: identity.privyUserId, accountId: account?.id ?? null },
     new Date(deps.now() * 1000),
   )
   log.info('web session started', { hasAccount: Boolean(account) })
@@ -75,7 +75,7 @@ export async function handleDeleteWebSession(request: Request, deps: WebSessionD
     .split(';')
     .map((p) => p.trim().split('='))
     .find(([k]) => k === name)?.[1]
-  await deleteWebSession(deps.db, cookie)
+  await deleteWebSession(deps.db, deps.identity.realm, cookie)
   return new Response(null, {
     status: 204,
     headers: { 'Cache-Control': 'no-store', 'Set-Cookie': setCookie(name, '', deps.publicOrigin, 0) },

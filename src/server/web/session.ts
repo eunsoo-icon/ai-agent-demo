@@ -25,7 +25,7 @@ const log = createLogger('web')
 export async function currentWebSession(): Promise<WebSession | null> {
   const deps = appDeps()
   const token = (await cookies()).get(webSessionCookieName(deps.publicOrigin))?.value
-  return readWebSession(deps.db, token, new Date(deps.now() * 1000))
+  return readWebSession(deps.db, deps.identity.realm, token, new Date(deps.now() * 1000))
 }
 
 /** The session's account, linking it when the session was created before the account. */

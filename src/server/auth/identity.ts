@@ -19,6 +19,8 @@ export interface Identity {
 }
 
 export interface IdentityProvider {
+  /** Which user directory the ids belong to. A web session is valid only in the realm that made it. */
+  readonly realm: string
   /** Verifies a login token from the browser (Privy identity token). */
   verifyLoginToken(token: string): Promise<Identity>
   /** Current identity of a known user, read from the provider at sign-up time. */
@@ -46,7 +48,14 @@ export function identityFromPrivyUser(user: PrivyUser): Identity {
 }
 
 export class PrivyIdentityProvider implements IdentityProvider {
-  constructor(private readonly privy: PrivyClient) {}
+  readonly realm: string
+
+  constructor(
+    private readonly privy: PrivyClient,
+    appId: string,
+  ) {
+    this.realm = `privy:${appId}`
+  }
 
   async verifyLoginToken(token: string): Promise<Identity> {
     let user: PrivyUser
@@ -89,6 +98,8 @@ export const FAKE_LOGIN_PREFIX = 'fake-login:'
  * Google identity, so the same name signs in to the same account.
  */
 export class FakeIdentityProvider implements IdentityProvider {
+  constructor(readonly realm: string = 'fake') {}
+
   static identityFor(name: string): Identity {
     const digest = createHash('sha256').update(name).digest('hex')
     return {
