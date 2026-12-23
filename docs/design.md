@@ -699,7 +699,7 @@ sequenceDiagram
 2. 로그인, 지갑, signer, 정책, 가스 대납, 내보내기를 한 공급자로 끝낸다. 1인 운영(NFR-OPS-01)에 맞다.
 3. Web3Auth 는 서버 서명을 하려면 서버가 키를 받거나(FR-WAL-01 위반) Smart Accounts Kit + 번들러 + 페이마스터를 따로 조합해야 한다.
 
-트레이드오프: Privy Wallet policy 엔진의 실제 평가 결과는 Privy 를 믿어야 한다(TEE 주장). 온체인 caveat 만큼 공개 검증 가능하지는 않다. 대신 §13.2 레벨 3 의 실연동 테스트로 거부 동작을 직접 확인한다. Privy 무료 플랜에서 이 기능들이 모두 열려 있는지는 미확인이다 (U-05). 막히면 대안은 Web3Auth + Smart Accounts Kit delegation 이다 (§16.3).
+트레이드오프: Privy Wallet policy 엔진의 실제 평가 결과는 Privy 를 믿어야 한다(TEE 주장). 온체인 caveat 만큼 공개 검증 가능하지는 않다. 대신 §13.2 레벨 3 의 실연동 테스트로 거부 동작을 직접 확인한다. signer·정책·가스 대납은 지금 쓰는 Privy 플랜에서 실제로 동작했다(2026-12-22, §5.5). MAU·웹훅 범위는 아직 미확인이다 (U-05). 막히면 대안은 Web3Auth + Smart Accounts Kit delegation 이다 (§16.3).
 
 ### 5.2 키와 소유 구조
 
@@ -745,7 +745,12 @@ sequenceDiagram
 
 - 서버가 `eth_sendTransaction` 에 `sponsor: true`, `caip2: "eip155:84532"` 를 넣는다. Privy 는 EIP-7702 + 페이마스터로 대납하고, 응답에는 `hash` 가 비어 있고 `user_operation_hash` 와 `transaction_id` 가 온다 (Privy "eth_sendTransaction" API 예시). tx 해시는 이후 거래 조회나 웹훅으로 얻는다 (§6.5).
 - 대시보드에서 가스 대납 체인을 Base Sepolia 만 켠다. "클라이언트에서 대납 허용" 은 끈다. 서버를 거치지 않은 대납 요청이 생기지 않게 한다 (Privy "Gas sponsorship setup").
-- 스폰서 기능과 사용자 지갑의 session signer 추가(`addSigners`)는 TEE 실행 앱에서만 된다 (Privy 문서). **확인 (2026-12-21)**: 새 앱의 기본값은 On-device 실행이다. 이 상태의 `addSigners` 는 "Specifying signers in addSessionSigners is only supported for TEE execution" 으로 실패하고, 서버는 `wallet_not_ready` 로 가입을 거절한다(설계대로). TEE 이전은 대시보드 Wallets → Advanced 의 "Request access to migrate to TEE" 로 Privy 지원에 요청하며 되돌릴 수 없다. 기존 On-device 지갑은 다음 로그인 때 TEE 로 옮겨진다 (Privy "TEE wallet migration guide", U-05).
+- 스폰서 기능과 사용자 지갑의 session signer 추가(`addSigners`)는 TEE 실행 앱에서만 된다 (Privy 문서).
+  - **확인 (2026-12-21)**: 처음 쓴 Privy 앱(2025-02 생성)은 On-device 실행이었다. 이 상태의 `addSigners` 는 "Specifying signers in addSessionSigners is only supported for TEE execution" 으로 실패하고, 서버는 `wallet_not_ready` 로 가입을 거절한다(설계대로). 앞서 이것을 "새 앱의 기본값"이라고 적었으나 틀렸다. 2026-12-22 에 새로 만든 앱은 처음부터 TEE 였다.
+  - TEE 이전은 대시보드 Wallets → Advanced 의 "Request access to migrate to TEE" 로 Privy 지원에 요청하며 되돌릴 수 없다. 기존 On-device 지갑은 react-auth 3.13.0 이상이면 각 사용자의 다음 로그인 때 TEE 로 옮겨진다(`embeddedWallets.disableAutomaticMigration` 을 켜지 않은 경우). 옮겨지기 전에는 session signer 를 쓸 수 없다 (Privy "TEE wallet migration guide", 지원팀 답변 2026-12-22).
+  - **운영 결정 (2026-12-22)**: 시연 일정 때문에 이전을 기다리지 않고 TEE 인 새 Privy 앱으로 바꿨다. 옛 앱도 같은 날 지원팀이 TEE 로 이전했다(2026-12-23 공개 설정 `embedded_wallet_config.mode = user-controlled-server-wallets-only` 로 확인). 운영 계정·지갑·signer·정책이 모두 새 앱 것이므로 운영은 새 앱을 유지하고 옛 앱은 쓰지 않는다. Privy 사용자와 지갑은 앱마다 달라서 앱을 다시 바꾸면 기존 계정을 쓸 수 없게 된다.
+  - 실행 방식 확인법: `https://auth.privy.io/api/v1/apps/{appId}` 를 `privy-app-id`·`origin` 헤더로 조회해 `embedded_wallet_config.mode` 를 본다. `user-controlled-server-wallets-only` 가 TEE, `legacy-embedded-wallets-only` 가 On-device 다.
+  - 새 앱에서 처음 설정할 것: Google 로그인, 허용 도메인, **identity token 발급**(끄면 웹 로그인 뒤 서버의 identity token 확인이 실패한다), Fee sponsorship 에서 Base Sepolia 대납. 대납은 TEE 이전만으로 켜지지 않는다. 그다음 `pnpm spike:privy setup` → `inspect`(5개 검사) → `allow` 로 signer·정책·대납을 확인한다.
 - 예산과 자동 중지는 §6.6.
 
 ### 5.6 지갑 내보내기와 직접 사용 (FR-WAL-05, D-11)
@@ -1810,7 +1815,7 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 |---|---|---|
 | Vercel | Hobby (무료, 비상업 개인 용도) | C-05 학습·데모 목적과 맞다 |
 | Neon | Free | 한도 미확인 (U-12) |
-| Privy | 무료 단계 | 무료 단계의 MAU·기능 범위 미확인 (U-05). 테스트넷 가스 대납 크레딧 과금은 "0" (Privy 문서) |
+| Privy | 무료 단계 | signer·정책·Base Sepolia 대납은 동작 확인(2026-12-22). MAU·웹훅 범위 미확인 (U-05). 테스트넷 가스 대납 크레딧 과금은 "0" (Privy 문서, 실측 크레딧 $0) |
 | RPC | 공개 RPC 또는 Alchemy 무료 | |
 | 도메인 | 선택 | `*.vercel.app` 로도 HTTPS 충족 |
 | 테스트넷 ETH | faucet | 컨트랙트 배포에만 필요 |
@@ -2058,6 +2063,21 @@ TEE 이전 전에 할 수 있고 외부에 아무것도 공개하지 않는 준�
 | 테스트 | 단위 12개 추가(vitest 430개). Playwright 2개 추가(`live-runner.spec.ts`, `signin-hydration.spec.ts`, 전체 8개). 흐름의 판정 6곳과 키·메타데이터 검사 12곳을 뒤집었다. 18곳 중 17곳은 테스트가 실패했다. 살아남은 1곳은 `.env.fake-agent` 의 JSON 따옴표다. Node 의 dotenv 파서는 따옴표가 없어도 같은 값을 읽으므로 동작 차이가 없다 |
 | 고친 간헐 실패 | 전체 E2E 3회 중 1회, 탈퇴 후 재가입 테스트가 기본 이름 `tester` 로 가입했다. 원인은 테스트 로그인 화면이었다(운영의 Google 로그인과는 무관). 두 가지가 겹쳤다. ① 가짜 모드의 버튼이 서버 HTML 에서부터 활성이라 hydration 전 클릭이 폼을 브라우저 기본 방식으로 제출했다. ② 이름 입력칸이 controlled 라 hydration 전에 입력한 값을 잃었다. 가짜 모드의 `ready` 를 hydration 이후로 바꾸고 입력칸을 uncontrolled 로 바꿨다. `signin-hydration.spec.ts` 가 JS 청크를 붙잡아 두는 방식으로 이 경쟁을 재현한다. 둘 중 하나만 되돌려도 이 테스트가 실패한다. 수정 후 전체 E2E 3회 연속 통과 |
 
+
+**P6 진행 (2026-12-22, 첫 시연 준비)**
+
+TEE 이전을 기다리지 않고 처음부터 TEE 인 새 Privy 앱으로 바꿔 운영을 열었다(§5.5). 남은 P6 항목(웹훅 실수신, 가짜 에이전트 레벨 3 게시, 내보내기·signer 해제 실제 확인, SC-04)은 아직이다.
+
+| 항목 | 결과 |
+|---|---|
+| 새 Privy 앱 | 2026-12-22 생성, TEE. Google 로그인, 허용 도메인(운영·localhost), identity token 발급, Base Sepolia 대납을 켰다. `spike:privy setup` 으로 signer·관리 quorum·정책·스파이크 지갑을 새로 만들고 `inspect` 5개 검사 참, `allow` 대납 3건 Base Sepolia 확정(크레딧 $0). Vercel 운영 env 의 Privy 값 6개를 바꾸고 Redeploy 했다 |
+| 처음 앱 | 같은 날 지원팀이 TEE 로 이전했다(2026-12-23 확인). 운영은 새 앱을 유지한다(§5.5) |
+| 퀘스트 공개 | `config/quests.ts` 4종을 `active`, 시작 2026-12-22 00:00 KST 로 바꾸고 `quests:sync` 를 운영 DB 에 적용했다(05:56 UTC, 감사 `quest.updated` 4건) |
+| 릴리스 | v0.1.1(토큰 요청 요약 로그와 모든 OAuth 거절 사유 로그), v0.1.2(`GET /api/version`, 인가 코드 10분), v0.1.3(화면 하단 버전 표시, 웹의 추천 퀘스트 상태). 릴리스 스모크가 `/api/version` 의 version 이 태그와 같은지도 본다 |
+| 뮤즈 첫 연결 실패 | 뮤즈는 우리 동의 화면을 Chrome 으로 열고, 승인 뒤 자기 콜백에서 muse.ai 로그인을 요구한다. 그사이 60초짜리 인가 코드가 만료돼 토큰 요청이 `invalid_grant` 로 거절됐다(06:27, 승인 65초 뒤). 코드 유효시간을 10분으로 늘렸다(§3.5). 첫 시도(06:04)는 같은 원인으로 보이며 그때는 거절 로그가 없었다. 동의 화면에 옛 Privy 앱의 웹 세션이 남아 "지갑 준비가 끝나지 않았습니다" 가 뜬 것은 로그아웃 후 다시 로그인해 풀었다(코드 수정은 남은 일) |
+| 뮤즈 연결 성공 (v0.1.2 뒤) | 06:49 승인 → 39초 뒤 코드 교환 → `mint-badge` 06:50:53, `mock-swap` 06:51:30 `confirmed`(각각 요청 후 약 6초). 이어 뮤즈 경유 새 가입 2건(추천 코드 포함)과 퀘스트 완료, 뮤즈의 토큰 폐기 1건(`agent_revoked`)이 정상 처리됐다. 뮤즈는 Poppy API 로 왔다(client `https://muse.ai/poppy/agent.json`, DPoP 없이 Bearer, client assertion 인증). SC-01 의 사람 개입 횟수·총 소요 시간은 별도로 적는다 |
+| 고친 웹 버그 | 친구 초대 퀘스트가 보상 뒤에도 웹에서 "참여 전" 으로 보였다. API `my_status` 만 추천 규칙을 알았고 웹 화면은 참여 행만 봤다. 둘이 같은 `statusesFor` 를 쓰게 했다 |
+| 남은 일 | Privy 앱이 바뀌었을 때 옛 앱 사용자의 웹 세션을 끝내기. 웹훅(U-07). 레벨 3 게시. 내보내기·signer 해제 실제 확인. SC-01 정식 기록, SC-04 |
 ---
 
 ## 16. 원문 대조, 미확인 사항, 질문
@@ -2115,7 +2135,7 @@ TEE 이전 전에 할 수 있고 외부에 아무것도 공개하지 않는 준�
 | U-02 | 정책의 `value` 비교 형식(hex/10진)과 값 누락 시 동작, 주소 대소문자 처리 | P1 | **확인 (2026-12-20)**: `value` 조건은 효력이 없다(§5.3). 대안을 적용했다: value 0 은 컨트랙트로 강제한다. value 생략 요청은 허용된다. 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용한다 |
 | U-03 | 7702 스폰서 실행에서 대상 컨트랙트의 `msg.sender` 가 사용자 EOA 인지 | P1 | **확인 (2026-12-20)**: 사용자 EOA 다 (`BadgeMinted.to`, `Swap.user` = 지갑 주소) |
 | U-04 | tx 해시를 얻는 시점, 번들 receipt 안의 `UserOperationEvent`, EntryPoint 버전·주소 | P1 | **확인 (2026-12-20)**: 제출 응답의 `hash` 는 빈 문자열이고 `transaction_id`·`user_operation_hash` 가 온다. `transactions().get` 이 수 초 안에 `confirmed` 와 `transaction_hash` 를 준다. EntryPoint v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032`. `paymaster` 는 0 주소, `actualGasCost` 는 0 이라 가스 비용은 `actualGasUsed × effectiveGasPrice` 로 잰다 (§6.6) |
-| U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인. **일부 확인 (2026-12-21)**: 새 앱 기본값은 On-device 이고 TEE 는 지원 요청으로 이전한다(§5.5). 이전 요청 중. 플랜 범위는 지원팀에 질문했고 답 대기 | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
+| U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인. **대부분 확인 (2026-12-22)**: TEE 는 처음 앱을 지원 요청으로 이전했고(2026-12-22), 운영은 처음부터 TEE 인 새 앱을 쓴다(§5.5). 새 앱에서 signer·정책(`inspect` 5개 참)과 Base Sepolia 대납(`allow` 3건 확정, 크레딧 $0)이 동작했다. 지원팀은 session signer·정책·Base Sepolia 대납을 쓸 수 있다고 답했다. 남은 것: MAU 범위, 웹훅(U-07) | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
 | U-06 | Privy idempotency key 보관 기간 | P1 | **확인 (2026-12-20)**: 보관 기간은 문서에 없고, 1분 뒤 같은 키 재전송은 같은 거래를 재생했다(거래 확정 후에도). 대신 `reference_id` 가 앱 안에서 고유하게 강제돼서 보관 기간과 상관없이 시도당 한 번 실행이 보장된다. 같은 키에 다른 본문은 400, 거부된 요청은 reference 를 차지하지 않는다, `GET /v1/transactions?reference_id=` 는 제출 직후부터 조회된다. 이에 따라 `reference_id = {participation.id}:{attempt}` 로 바꿨다 (§6.4). 장기 보관 여부는 `pnpm spike:privy idem-recheck` 로 하루 뒤 다시 볼 수 있다(참고용) |
 | U-07 | 무료 단계 웹훅 제공과 svix 헤더 형식 | P6 (P1 에서 이관) | 웹훅 없이 대기·지연 확인·cron 세 경로로 운영하고 GitHub Actions 10분 스케줄을 기본으로 켠다 |
 | U-08 | 지갑 조회 응답에서 signer 별 정책 ID 필드 이름 | P1 | **확인 (2026-12-20)**: `additional_signers[].override_policy_ids` (지갑 기본 정책은 `policy_ids`) |

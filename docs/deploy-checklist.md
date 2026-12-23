@@ -10,7 +10,7 @@
 
 ## 0. 시작 조건
 
-- [ ] Privy 앱의 지갑 실행 방식이 TEE 로 바뀌었다 (설계서 §5.5, U-05). 그전에도 1~4절과 5절의 "Vercel 준비"는 할 수 있다. 이 작업들은 아무것도 공개하지 않는다. 공개는 첫 태그를 push 할 때다. TEE 전에 공개 배포를 하더라도 가입은 `wallet_not_ready` 로 막히므로 배포 사실을 알리지 않는다.
+- [x] Privy 앱의 지갑 실행 방식이 TEE 다 (설계서 §5.5, U-05). 2026-12-22 에 처음부터 TEE 인 새 Privy 앱으로 바꿨다(4절). 처음 앱도 같은 날 TEE 로 이전됐지만 운영은 새 앱을 쓴다. 그전에도 1~4절과 5절의 "Vercel 준비"는 할 수 있다. 이 작업들은 아무것도 공개하지 않는다. 공개는 첫 태그를 push 할 때다. TEE 전에 공개 배포를 하더라도 가입은 `wallet_not_ready` 로 막히므로 배포 사실을 알리지 않는다.
 - [ ] `pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e` 가 통과한다.
 - [ ] `PUBLIC_ORIGIN=https://<domain> pnpm build` 가 로컬에서 성공한다.
 
@@ -88,13 +88,22 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
   - `NODE_EXTRA_CA_CERTS` (이 머신의 WARP 전용)
   - 키 교체 중에만 쓰는 `*_NEXT`, `PRIVY_SIGNER_ROTATION_PUBLIC_KEY`
 
+Privy 값 6개(`NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_ID`, `PRIVY_APP_SECRET`, `PRIVY_SIGNER_ID`, `PRIVY_AUTHORIZATION_PRIVATE_KEY`, `PRIVY_POLICY_ID`)는 새 Privy 앱으로 바꿀 때 `.env.local` 을 갱신하고 `pnpm spike:privy setup` 을 돌린 뒤 그 값으로 바꿨다(2026-12-22). 옛 앱 값은 `.env.local.old-privy` 에 백업했다(git 제외, 권한 0600).
+
 값은 Vercel 프로젝트의 Settings → Environment Variables 에서 넣는다. 환경은 **Production 만** 고른다. env 를 바꾼 뒤에는 Deployments 에서 최신 운영 배포를 Redeploy 해야 반영된다. 이때 같은 커밋이 다시 빌드된다.
 
 ## 4. Privy 대시보드
 
-- [x] 허용 도메인(Allowed origins)에 `https://<domain>` 을 추가했다(2026-12-21, `https://agent-quest-mu.vercel.app`). 없으면 웹 로그인이 막힌다.
-- [x] Google 로그인이 켜져 있다. 로컬에서 실제 Google 로그인으로 웹 세션까지 확인했다(2026-12-21).
-- [ ] (TEE 이후) 앱의 지갑 실행 방식이 TEE 다.
+운영 앱은 2026-12-22 에 만든 새 앱이다. 처음 앱(2025-02 생성)은 On-device 라 `addSigners` 가 실패해서 바꿨다(설계서 §5.5). 아래는 새 앱 기준이다.
+
+- [x] 허용 도메인(Allowed origins)에 `https://<domain>` 과 `http://localhost:3000` 이 있다. 없으면 웹 로그인이 막힌다.
+- [x] Google 로그인이 켜져 있다.
+- [x] identity token 발급이 켜져 있다. 꺼져 있으면 Google 로그인 뒤 웹 세션을 만들지 못한다(새 앱에서 처음에 이것 때문에 로그인이 실패했다).
+- [x] Fee sponsorship 에서 Base Sepolia 대납이 켜져 있다. TEE 라고 저절로 켜지지 않는다.
+- [x] 앱의 지갑 실행 방식이 TEE 다. 확인: `curl -s -H "privy-app-id: <appId>" -H "origin: http://localhost:3000" https://auth.privy.io/api/v1/apps/<appId>` 의 `embedded_wallet_config.mode` 가 `user-controlled-server-wallets-only` (On-device 는 `legacy-embedded-wallets-only`).
+- [x] `pnpm spike:privy setup` → `inspect`(5개 검사 모두 참) → `allow`(대납 3건 Base Sepolia 확정). **`allow` 는 실제 거래를 보내므로 실행 전에 확인을 받는다.**
+- [x] 로컬과 운영에서 실제 Google 로그인으로 가입까지 됐다(2026-12-22).
+- Privy 앱을 바꾸면 옛 앱으로 로그인한 웹 세션이 남는다. 그 상태로 동의 화면에 가면 "지갑 준비가 끝나지 않았습니다" 가 뜬다. 로그아웃 후 다시 로그인하면 된다(서버에서 자동으로 끊는 수정은 남은 일).
 
 ## 5. Vercel 준비와 첫 배포 (TEE 와 무관)
 
@@ -127,7 +136,9 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 ### 첫 릴리스와 확인 (여기서부터 공개된다)
 
 8. [x] 첫 릴리스: `main` 이 push 된 상태에서 `git tag -a v0.1.0 -m "..." && git push origin v0.1.0` (2026-12-21, `c2331bf`, TEE 이전 전이라 퀘스트는 모두 `draft`).
-9. [x] Actions 의 `release` 실행이 성공한다. Step summary 에 배포 URL 과 `poppy.json ok` 가 있다.
+9. [x] Actions 의 `release` 실행이 성공한다. Step summary 에 배포 URL 과 `poppy.json ok` 가 있다. v0.1.2 부터는 `version ok` 도 있다(`/api/version` 의 version 이 태그와 같아야 통과).
+   - 이후 릴리스(2026-12-22): v0.1.1 `b803c46`(OAuth 로그 보강), v0.1.2 `7b0bdbd`(버전 확인, 인가 코드 10분), v0.1.3 `274dbf5`(하단 버전 표시, 웹 추천 퀘스트 상태).
+   - 운영 버전 확인: `curl -s https://<domain>/api/version` 또는 화면 하단의 버전 링크. 태그 워크플로를 거치지 않은 배포(대시보드 Redeploy 등)는 `dev` 로 나온다.
    - 스모크 체크는 DB 를 쓰지 않는 `poppy.json` 만 본다. DB 연결은 아래 `/api/v1/quests` 200 으로 따로 확인한다.
 10. [x] Vercel 의 빌드 로그와 함수 로그에 `Invalid environment` 가 없다. 함수 로그에 DB 오류도 없다.
    - 첫 배포에서 모든 DB 쿼리가 `getaddrinfo ENOTFOUND base` 로 실패했다. `DATABASE_URL` 을 `.env.local` 의 큰따옴표째 Value 칸에 넣었기 때문이다. Vercel 은 Value 칸의 글자를 그대로 저장하므로 따옴표 없이 `postgresql://` 부터 넣는다. 값을 고치고 Redeploy 해서 해결했다.
@@ -138,7 +149,7 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 - [ ] cron 인증: 아래 두 요청의 결과가 각각 200, 401 이다. Vercel 프로젝트의 Cron Jobs 탭에도 등록돼 있다.
   - `curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CRON_SECRET" https://<domain>/api/cron/reconcile`: 200
   - 헤더 없이 같은 요청: 401
-- [ ] `pnpm quests:sync --dry-run` 으로 운영 DB 의 퀘스트 상태를 본다. 이 단계에서는 4종 모두 `draft` 로 둔다.
+- [x] `pnpm quests:sync --dry-run` 으로 운영 DB 의 퀘스트 상태를 본다. 첫 배포 때는 4종 모두 `draft` 였다. 공개는 7절 1.
 
 ### 가짜 에이전트 레벨 3, 로그인 없는 부분
 
@@ -165,8 +176,9 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 
 ## 7. TEE 이후
 
-1. [ ] 퀘스트 공개
+1. [x] 퀘스트 공개 (2026-12-22 05:56 UTC, 4종 모두 `active`, 시작 2026-12-22 00:00 KST, `21e00a8`)
    - `config/quests.ts` 에서 공개할 퀘스트를 `active` 로 바꾸고 시작일을 정한다.
+   - 공개 전에 가입한 계정은 가입 보상이 없다(가입 퀘스트는 가입 순간에만 처리된다). 필요하면 `points:adjust` 로 준다.
    - `pnpm quests:sync --dry-run` 으로 확인한 뒤 `pnpm quests:sync`.
    - 변경 내용은 커밋하고 push 한다. 퀘스트 상태는 DB 기준이라 릴리스 없이도 바로 반영된다. 설정 파일은 다음 릴리스에 함께 나간다.
 2. [ ] 레벨 3 전체: `pnpm fake-agent:live --origin https://<domain>`
@@ -179,6 +191,11 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
    - 웹에서 지갑 내보내기
    - 탈퇴할 때 signer 해제
 4. [ ] SC-01: 피클 또는 Muse 에게 "agent-quest 가입해서 퀘스트 해줘" 를 한 줄로 지시한다. 다음을 기록한다(§13.4).
+   - 지금까지 (2026-12-22): 피클은 Poppy·커스텀 MCP 를 지원하지 않는다(요구사항 v2 초안 A2-07). 뮤즈는 Poppy API 로 연결된다.
+     - 뮤즈는 동의 화면을 Chrome 으로 열고, 승인 뒤 자기 콜백에서 muse.ai 로그인을 요구할 수 있다. Chrome 에 muse.ai 로그인을 미리 해 두면 이 단계가 없다(우리 쪽에서 바꿀 수 없음).
+     - 인가 코드가 60초일 때는 이 로그인 동안 코드가 만료돼 실패했다. v0.1.2 에서 10분으로 늘린 뒤 성공했다: 승인 → 39초 뒤 코드 교환 → `mint-badge`·`mock-swap` 각각 약 6초 만에 `confirmed`.
+     - 진단: 함수 로그의 `[oauth] token request`(요청 요약)와 `[oauth] request refused`(거절 사유). 성공 여부는 DB `oauth_codes.used_at`, `oauth_access_tokens`, `participations.client_id` 로 본다.
+   - 남은 것: 한 줄 지시부터 포인트까지의 사람 개입 횟수와 총 소요 시간을 정식으로 기록한다.
    - 에이전트가 온 경로: Poppy API 인가 브라우저 조작인가 (U-13, A-01)
    - 사람이 개입한 횟수
    - 걸린 시간
@@ -187,6 +204,7 @@ git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배
 
 ## 8. 지켜볼 것과 되돌리기
 
+- **Privy 앱 교체**: 앱마다 Privy 사용자와 지갑이 다르다. 운영 앱을 다시 바꾸면 기존 계정의 지갑·signer 를 쓸 수 없게 되므로 바꾸지 않는다. 바꿔야 하면 4절 순서를 다시 밟고 기존 사용자에게 알린다.
 - **DB 연결**: 앱은 함수 인스턴스마다 `pg` Pool(최대 3)을 연다. Neon 대시보드에서 연결 수가 늘어나기만 하면, 멈춘 인스턴스가 연결을 붙잡고 있는 것이다. 그때 Vercel 의 풀 정리 방법을 적용한다.
 - **긴급 중지**: 아래 SQL 로 모든 온체인 실행을 멈춘다(§12.3). 해제는 같은 키를 `false` 로 바꾼다.
   ```sql
