@@ -187,11 +187,11 @@ Privy 값 6개(`NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_ID`, `PRIVY_APP_SECRET`, `
    - 진행 순서: `mint-badge` 대납 실행 → `confirmed` → 포인트 확인 → refresh → 폐기 후 `invalid_token`.
    - 결과(걸린 시간, tx 링크)를 설계서 §15 P6 진행 상황에 적는다. 이것이 SC-02 레벨 3 이다.
    - 같은 Google 계정으로 다시 돌리면 참여는 건너뛴다(`already_confirmed`). 다른 퀘스트는 `--quest <id>` 로 고른다.
-3. [ ] P5 에서 미룬 실제 확인. 결과는 설계서 §5.5 와 U-05 에 적는다.
+3. [x] P5 에서 미룬 실제 확인. 결과는 설계서 §5.5 와 U-05 에 적는다.
    - [x] 웹에서 지갑 내보내기: 설정 화면의 내보내기가 실제 Privy 에서 동작함을 사용자가 확인했다(2026-12-23).
-   - [ ] 탈퇴할 때 signer 해제
+   - [x] 탈퇴할 때 signer 해제: 테스트 계정을 운영 웹에서 탈퇴시키고 Privy 에서 지갑을 다시 읽어 서명자가 1개 → 0개임을 확인했다(2026-12-23, 설계서 §4.4).
 4. [ ] SC-01: 피클 또는 Muse 에게 "agent-quest 가입해서 퀘스트 해줘" 를 한 줄로 지시한다. 다음을 기록한다(§13.4).
-   - 지금까지 (2026-12-22): 피클은 Poppy·커스텀 MCP 를 지원하지 않는다(요구사항 v2 초안 A2-07). 뮤즈는 Poppy API 로 연결된다.
+   - 지금까지 (2026-12-22): 피클은 Poppy 를 지원하지 않는다. 커스텀 MCP 등록도 안 되지만 인증 없는 공개 MCP 의 조회 도구는 직접 호출한다(요구사항 v2 초안 A2-07, 2026-12-23). 뮤즈는 Poppy API 로 연결된다.
      - 뮤즈는 동의 화면을 Chrome 으로 열고, 승인 뒤 자기 콜백에서 muse.ai 로그인을 요구할 수 있다. Chrome 에 muse.ai 로그인을 미리 해 두면 이 단계가 없다(우리 쪽에서 바꿀 수 없음).
      - 인가 코드가 60초일 때는 이 로그인 동안 코드가 만료돼 실패했다. v0.1.2 에서 10분으로 늘린 뒤 성공했다: 승인 → 39초 뒤 코드 교환 → `mint-badge`·`mock-swap` 각각 약 6초 만에 `confirmed`.
      - 진단: 함수 로그의 `[oauth] token request`(요청 요약)와 `[oauth] request refused`(거절 사유). 성공 여부는 DB `oauth_codes.used_at`, `oauth_access_tokens`, `participations.client_id` 로 본다.
