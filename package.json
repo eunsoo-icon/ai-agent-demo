@@ -18,6 +18,7 @@
     "ops:report": "tsx --conditions=react-server scripts/ops/report.ts",
     "points:adjust": "tsx --conditions=react-server scripts/ops/points-adjust.ts",
     "spike:privy": "tsx test/live/spike/privy-spike.ts",
+    "spike:policy": "tsx test/live/spike/calldata-policy.ts",
     "live:execute": "tsx --conditions=react-server test/live/p4-execute.ts",
     "fake-agent:keys": "tsx test/fake-agent/keys.ts",
     "fake-agent:live": "tsx test/fake-agent/live.ts",

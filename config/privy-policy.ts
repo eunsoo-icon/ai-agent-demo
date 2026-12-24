@@ -52,11 +52,9 @@ export type SignerPolicyInput = {
   rules: PolicyRule[]
 }
 
-// `value` note (P1 spike, 2026-12-20): Privy did NOT enforce `value lte "0"` (nor eq "0", eq "0x0",
-// lt "1"); requests with value 1 wei and 1 ETH passed the policy. A DENY rule on `value gt "0"` did not
-// block them either. The condition stays so it starts working if Privy fixes the evaluator, but we do
-// not rely on it: "no asset moves" is enforced by the allowlisted contracts, which have no payable
-// function, no owner and no upgrade path, so any call with value reverts (contracts/test, design §5.3).
+// `value` note: Privy enforces this condition (retested 2026-12-24, design §17.10; the P1 spike had
+// concluded otherwise). It is not the only guard: the allowlisted contracts have no payable function, no
+// owner and no upgrade path, so any call with value also reverts (contracts/test, design §5.3).
 const onBaseSepolia = (to: string): PolicyCondition[] => [
   { field_source: 'ethereum_transaction', field: 'chain_id', operator: 'eq', value: String(BASE_SEPOLIA_CHAIN_ID) },
   { field_source: 'ethereum_transaction', field: 'to', operator: 'eq', value: to },
@@ -67,7 +65,7 @@ const onBaseSepolia = (to: string): PolicyCondition[] => [
  * Builds the signer policy for the deployed quest contracts. Addresses must be EIP-55 checksummed;
  * Privy compares strings case-sensitively (U-02).
  *
- * Function pinning: Privy has no documented "function name" field, so
+ * Function pinning, without `function_name` (that field exists now and works, design §17.10):
  * - mint() is pinned by calldata length 4 (selector only). Every other state-changing Badge function
  *   takes arguments, so their calldata is longer and no rule matches.
  * - demoSwap(amountIn) is pinned by length 36 and by decoding `demoSwap.amountIn` with its ABI.

@@ -727,13 +727,14 @@ sequenceDiagram
 
 | 규칙 (모두 `eth_sendTransaction`, ALLOW) | 조건 |
 |---|---|
-| `badge-mint-base-sepolia` | `chain_id` eq `84532`, `to` eq Badge 주소, `value` lte `0`(효력 없음, 아래), calldata 길이 eq `4` |
-| `mock-dex-swap-base-sepolia` | `chain_id` eq `84532`, `to` eq MockPartnerDex 주소, `value` lte `0`(효력 없음), calldata 길이 eq `36`, `demoSwap.amountIn` lte `100e18`(ABI 디코딩) |
+| `badge-mint-base-sepolia` | `chain_id` eq `84532`, `to` eq Badge 주소, `value` lte `0`, calldata 길이 eq `4` |
+| `mock-dex-swap-base-sepolia` | `chain_id` eq `84532`, `to` eq MockPartnerDex 주소, `value` lte `0`, calldata 길이 eq `36`, `demoSwap.amountIn` lte `100e18`(ABI 디코딩) |
 
-- 함수 고정: Privy 에는 문서화된 "함수 이름" 필드가 없다. `mint()` 는 calldata 길이 4(선택자만)로 고정한다. Badge 의 다른 상태 변경 함수는 모두 인자가 있어 길이가 달라 어느 규칙에도 맞지 않는다. `demoSwap` 은 길이 36과 ABI 디코딩 조건으로 고정한다.
+- 함수 고정: 이 정책은 함수 이름 조건을 쓰지 않는다. 만들 때는 문서에 그런 필드가 없었지만 지금은 `function_name` 이 있고 동작한다(§17.10). `mint()` 는 calldata 길이 4(선택자만)로 고정한다. Badge 의 다른 상태 변경 함수는 모두 인자가 있어 길이가 달라 어느 규칙에도 맞지 않는다. `demoSwap` 은 길이 36과 ABI 디코딩 조건으로 고정한다.
 - **P1 실측 (2026-12-20)**: 컨트랙트 배포 후 아래 요청은 `400 policy_violation` 으로 거부됐다 (T-02-a). 허용 목록 밖 주소, 다른 체인(Ethereum Sepolia), Badge `setApprovalForAll`, `personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `eth_sign7702Authorization`. 같은 idempotency key 로 다시 보내도 결과가 같았다.
 - Privy 는 정책보다 시뮬레이션을 먼저 돌린다. 대상 컨트랙트가 revert 하는 요청(Badge `transferFrom`, demoSwap 금액 상한 초과, DEX 주소로 `mint`)은 정책 판단 전에 `execution reverted` 로 막힌다. 컨트랙트가 없던 배포 전에는 같은 요청이 `policy_violation` 이었다. 그래서 T-02-a 는 "정책 거부" 와 "시뮬레이션 거부" 를 나눠 판정하고, 정책 쪽 함수 고정은 시뮬레이션이 성공하는 요청(`setApprovalForAll`)으로 본다.
-- **P1 실측: `value` 조건은 효력이 없다.** `value` 가 `lte "0"`, `eq "0"`, `eq "0x0"`, `lt "1"` 인 ALLOW 조건은 모두 value 1 wei 와 1 ETH 요청을 통과시켰다. `gt "0"` 은 ALLOW 조건으로는 의도대로 평가됐지만, 같은 조건의 DENY 규칙은 value 가 있는 요청을 막지 못했다. 정책을 갱신하고 20초를 기다린 뒤 원격 정책을 다시 읽어 확인했으므로 반영 지연 때문은 아니다. 그래서 **"자산 이동 없음" 은 Privy Wallet policy 가 아니라 컨트랙트로 강제한다.** 허용 목록의 두 컨트랙트는 payable 함수, 소유자, 업그레이드 경로가 모두 없어서 value 가 붙은 호출은 되돌려진다 (forge `test_rejectsValue`). `to` 허용 목록은 정책이 강제하므로, 서버 코드에 버그가 있어도 value 를 받을 수 있는 다른 주소로는 보낼 수 없다. 조건은 Privy 가 평가기를 고치면 효력이 생기도록 남겨 두되, 이 조건에 기대지 않는다. requirements v1.2 FR-WAL-03 이 이 방식을 요구사항으로 반영했다 (§16.3 U-02).
+- **`value` 조건은 강제된다 (2026-12-24 재시험, §17.10). P1 의 결론을 바로잡는다.** P1(2026-12-20)에서는 value 가 붙은 요청이 정책을 통과한다고 봤다. 재시험에서는 `lte "0"`, `eq "0x0"` 규칙이 1 wei 를 `policy_violation` 으로 거절했고, 조건이 없는 대조 규칙은 거절하지 않았다. P1 은 잔고 없는 지갑에서 대납 없이 보냈는데, 이 경우 Privy 는 허용 목록 밖 주소라도 정책보다 먼저 "잔고 부족" 을 돌려준다. 이것을 정책 통과로 잘못 읽었을 가능성이 크다(그 사이 Privy 가 고쳤을 수도 있어 단정하지 않는다).
+- **"자산 이동 없음" 은 지금처럼 컨트랙트로도 강제한다.** 허용 목록의 두 컨트랙트는 payable 함수, 소유자, 업그레이드 경로가 모두 없어서 value 가 붙은 호출은 되돌려진다 (forge `test_rejectsValue`). 정책의 `value` 조건과 `to` 허용 목록이 그 앞의 방어선이다.
 
 
 - 규칙이 없는 메서드(`personal_sign`, `eth_signTypedData_v4`, `eth_signTransaction`, `exportPrivateKey` 등)는 모두 거부된다 (Privy "Policies overview": "If a policy is set on a wallet, the policy must include a rule for any RPC methods ... that the wallet intends to use").
@@ -1997,7 +1998,7 @@ FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다
 | DB 스키마 5테이블, 원장 append-only 트리거, PGlite 테스트 | 완료 |
 | env 검증, 로거 | 완료 |
 | 컨트랙트, forge 테스트, Base Sepolia 배포 | 완료. `AgentQuestBadge` `0x0e6F2184519c778FF9B16694532d6b5156ba27ce`, `MockPartnerDex` `0x3c02E38B5D44311fC90c3F9723e8e42482a0cea1` |
-| Privy 검증 `pnpm spike:privy setup·inspect·deny·guard` | 완료. U-08 확인, U-02 일부 확인(§5.3 value 조건 무효), T-02-a 원형, T-02-b(원격 정책 = 설정), T-02-c(앱 시크릿·signer 키로 정책 수정 불가, owner 키만 가능) 확인. 실제 컨트랙트가 있으면 Privy 는 정책보다 시뮬레이션을 먼저 돌려 revert 하는 요청(`transferFrom`, 상한 초과 swap, DEX 주소로 mint)을 정책 판단 전에 막는다. 정책의 함수 고정은 시뮬레이션이 성공하는 `setApprovalForAll` 거부로 따로 확인했다 |
+| Privy 검증 `pnpm spike:privy setup·inspect·deny·guard` | 완료. U-08 확인, U-02 일부 확인(value 조건 무효로 봤으나 2026-12-24 에 정정, §5.3), T-02-a 원형, T-02-b(원격 정책 = 설정), T-02-c(앱 시크릿·signer 키로 정책 수정 불가, owner 키만 가능) 확인. 실제 컨트랙트가 있으면 Privy 는 정책보다 시뮬레이션을 먼저 돌려 revert 하는 요청(`transferFrom`, 상한 초과 swap, DEX 주소로 mint)을 정책 판단 전에 막는다. 정책의 함수 고정은 시뮬레이션이 성공하는 `setApprovalForAll` 거부로 따로 확인했다 |
 | Privy 검증 `allow` (대납 실행, receipt, U-01·U-03·U-04) | 완료. 대납 mint 1건, swap 2건 확정. U-01·U-03·U-04 확인, U-02 나머지 확인(value 생략 허용, 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용). 가스 비용 측정 방식 변경(§6.6) |
 | key quorum 교체 `pnpm spike:privy rotate·rotate-direct` (U-17) | 완료. 평시 교체(겹침 구간 무중단)와 즉시 교체 모두 확인, 지갑 signer 재등록 불필요. quorum 탈취 위험 발견, cron 감시로 대응 결정(§12.5, Q-13) |
 | 재전송 키·reference_id `pnpm spike:privy idem·idem-reject` (U-06) | 완료. `reference_id` 가 앱 안에서 고유해 재시도 규칙을 바꿨다(§6.4, §6.3) |
@@ -2177,7 +2178,7 @@ TEE 이전을 기다리지 않고 처음부터 TEE 인 새 Privy 앱으로 바�
 | ID | 미확인 내용 | 확인 방법 | 틀렸을 때의 대안 |
 |---|---|---|---|
 | U-01 | 네이티브 가스 대납(EIP-7702)이 signer 에게 `eth_sign7702Authorization` 정책 허용을 요구하는지 | P1 Privy 검증 | **확인 (2026-12-20)**: 요구하지 않는다. 7702 규칙 없이 대납 실행 성공 |
-| U-02 | 정책의 `value` 비교 형식(hex/10진)과 값 누락 시 동작, 주소 대소문자 처리 | P1 | **확인 (2026-12-20)**: `value` 조건은 효력이 없다(§5.3). 대안을 적용했다: value 0 은 컨트랙트로 강제한다. value 생략 요청은 허용된다. 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용한다 |
+| U-02 | 정책의 `value` 비교 형식(hex/10진)과 값 누락 시 동작, 주소 대소문자 처리 | P1 | **확인 (2026-12-20, 2026-12-24 정정)**: `value` 조건은 강제되고 hex 와 10진 모두 된다(§5.3, §17.10). value 0 은 컨트랙트로도 강제한다. value 생략 요청은 허용된다. 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용한다 |
 | U-03 | 7702 스폰서 실행에서 대상 컨트랙트의 `msg.sender` 가 사용자 EOA 인지 | P1 | **확인 (2026-12-20)**: 사용자 EOA 다 (`BadgeMinted.to`, `Swap.user` = 지갑 주소) |
 | U-04 | tx 해시를 얻는 시점, 번들 receipt 안의 `UserOperationEvent`, EntryPoint 버전·주소 | P1 | **확인 (2026-12-20)**: 제출 응답의 `hash` 는 빈 문자열이고 `transaction_id`·`user_operation_hash` 가 온다. `transactions().get` 이 수 초 안에 `confirmed` 와 `transaction_hash` 를 준다. EntryPoint v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032`. `paymaster` 는 0 주소, `actualGasCost` 는 0 이라 가스 비용은 `actualGasUsed × effectiveGasPrice` 로 잰다 (§6.6) |
 | U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인. **대부분 확인 (2026-12-22)**: TEE 는 처음 앱을 지원 요청으로 이전했고(2026-12-22), 운영은 처음부터 TEE 인 새 앱을 쓴다(§5.5). 새 앱에서 signer·정책(`inspect` 5개 참)과 Base Sepolia 대납(`allow` 3건 확정, 크레딧 $0)이 동작했다. 지원팀은 session signer·정책·Base Sepolia 대납을 쓸 수 있다고 답했다. 남은 것: MAU 범위 | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
@@ -2351,7 +2352,7 @@ approval 해제(P11)는 위험을 줄이는 행동이라 4·7 에서 킬스위�
 | P11 | 체인 간 어댑터 선택, 도착 확인 | 테스트넷이 있는 어댑터 |
 | P12 | USD 환산, 프리셋 금액, SODAX 허용 목록 감시 | 법률 검토, A2-01, A2-02, A2-05 |
 
-**A2-02 와 A2-06 은 P8 설계 전에 시험한다** (2026-12-24 결정). 결과를 쓰는 단계는 P9, P10 이지만, A2-06 의 "approve 와 스왑에 창이 몇 번 뜨는가", "대납을 어떻게 보내는가" 는 §17.4 의 거래 모델에, A2-02 는 2등급의 범위에 영향을 준다. 둘 다 테스트넷 시험이고 운영에 영향이 없다. **A2-06 은 끝났고 서명 방식을 확정했다(§17.9). A2-02 가 남았다.**
+**A2-02 와 A2-06 은 P8 설계 전에 시험한다** (2026-12-24 결정). 결과를 쓰는 단계는 P9, P10 이지만, A2-06 의 "approve 와 스왑에 창이 몇 번 뜨는가", "대납을 어떻게 보내는가" 는 §17.4 의 거래 모델에, A2-02 는 2등급의 범위에 영향을 준다. 둘 다 테스트넷 시험이고 운영에 영향이 없다. **둘 다 끝났다(§17.9, §17.10).**
 
 **잔고·거래 내역을 다루지 못하는 에이전트 (2026-12-24, §18.10)**: 뮤즈는 한국 사용자의 잔고와 거래 내역을 조회·전달하지 않는다고 답했다. P9·P10 설계는 이런 에이전트도 쓸 수 있어야 한다.
 
@@ -2367,7 +2368,7 @@ approval 해제(P11)는 위험을 줄이는 행동이라 4·7 에서 킬스위�
 | 메인넷에서 직접 실행 | 보장할 수 없다. 준비까지만 | P12 의 기본·완화 프리셋(에이전트 화면 승인 + 서버 서명)은 뮤즈에서 쓰지 못할 수 있다. P12 전에 다시 판단한다 |
 | 실행 API 의 응답 | 잔고를 넣지 말고 상태와 오류 코드만 | 위의 조건과 같다. 잔고 부족은 실행 단계에서 서버가 거절한다 |
 
-**요구사항에서 정리할 점 (A2-02 결과가 나오면)**: §4.2 는 "Privy Wallet policy 로 막을 수 없는 조건이 있으면 한 등급 올린다" 고 하고, FR-WAL-03 은 "강제할 수 없는 조건은 서버 한도와 사후 감시로 보완한다" 고 한다. A2-02 가 실패하면 모의 스왑의 금액 지정이 2등급인지 3등급인지 두 문장이 다르게 답한다.
+**등급 규칙 정리 (2026-12-24, 사용자 확정)**: A2-02 가 통과해 모의 스왑의 금액 지정은 **2등급**이다. 1회 금액을 정책이 막기 때문이다. §4.2 의 등급 규칙은 요청 1건의 조건에만 적용하고, 누적 한도는 서버가 맡으며 등급을 올리지 않는다. 네이티브 자산을 보내는 거래를 서버 서명으로 하지 않는 것(D-20)은 유지하고 P12 에서 다시 판단한다.
 
 ### 17.8 요구사항 연결 (P8~P12)
 
@@ -2417,6 +2418,36 @@ approval 해제(P11)는 위험을 줄이는 행동이라 4·7 에서 킬스위�
 - J 로 보내면 서버가 전송 전에 tx 해시를 안다. "서명했는데 브라우저가 결과를 알려 주지 못한" 경우(§17.7 P10)가 줄어든다.
 
 **시험하지 않은 것**: J 로 두 거래를 연달아 서명하기, iPhone, Slack 이 아닌 앱(피클·뮤즈)에서 연 링크, MFA 를 등록한 사용자, 메인넷.
+
+### 17.10 A2-02 시험 결과: Privy Wallet policy 의 calldata 조건 (2026-12-24)
+
+스크립트는 `test/live/spike/calldata-policy.ts` (`pnpm spike:policy setup·sign·send·batch·value·cleanup`) 다. 운영과 같은 Privy 앱에 시험용 signer, 정책, 빈 지갑을 따로 만들어 쓰고, 끝난 뒤 signer 와 정책을 지웠다. 운영 정책은 그대로인 것을 `pnpm spike:privy inspect` 로 확인했다. Privy 는 시뮬레이션을 정책보다 먼저 하므로, 거절 사례는 모두 **체인에서는 성공할 거래**로 골랐고 `policy_violation` 만 거절로 셌다. 67건 중 결과를 미리 정해 둔 61건이 모두 예상대로였다.
+
+| 조건 | 허용된 것 | 거절된 것 |
+|---|---|---|
+| `approve` 의 spender, 금액 상한 | 상한과 같은 금액, 더 작은 금액, 0(해제) | 상한 + 1, 10배, 무제한, 다른 spender |
+| 금액 형식 (10진, hex, 100e18) | 상한까지 | 100e18 + 1 wei 도 정확히 거절 |
+| 함수 | `approve` | 인자 배치가 같은 `transfer`, `increaseAllowance`, 빈 calldata, 함수 선택자만 |
+| `in` 목록, `function_name` | 목록 안, 지정한 함수 | 목록 밖, 다른 함수 |
+| 구조체 안의 값 (`exactInputSingle.params.amountIn`) | 상한까지 | 상한 + 1, 다른 받는 주소 |
+| 모의 스왑 금액 (정책 5, 컨트랙트 100) | 5 | 5 + 1 wei, 50 |
+| 묶음 (`wallet_sendCalls`) | 두 호출 모두 범위 안 | **호출 하나라도** 범위 밖, 허용 목록 밖 호출을 끼워 넣음 |
+| `value` | 상한까지 | 상한 + 1 wei. 단건, 묶음, 서명만 하는 요청 모두 |
+
+**정책을 쓸 때 지킬 것**
+
+- **허용 규칙으로만 쓴다.** 넓게 허용하고 거부(DENY) 규칙으로 막으면, 조건이 가리키지 않는 다른 함수(`increaseAllowance` 무제한)가 통과한다.
+- 메서드마다 규칙이 따로다. `eth_sendTransaction` 규칙만 있으면 묶음 전송은 거절되고 그 반대도 같다. 묶음을 쓰려면 `wallet_sendCalls` 규칙을 넣는다.
+- 인자 뒤에 남는 바이트가 붙은 calldata 는 통과한다. 막으려면 `data_byte_length` 를 함께 고정한다(지금 운영 정책의 방식).
+- 주소는 정책에 소문자로 적어도 같은 주소로 본다.
+
+**설계에 주는 의미**
+
+- 2등급(P9)의 **1회 금액 상한은 정책으로 강제할 수 있다.** 서버 코드에 버그가 있어도 상한을 넘는 거래는 서명되지 않는다.
+- 하루 누적 한도와 사용자별 한도는 서버가 맡는다(FR-WAL-09). 정책은 모든 사용자에게 같은 상한을 준다.
+- D-20 (a)(메인넷 소액의 서버 서명)의 두 조건 중 하나를 채웠다. 남은 것은 체인별 정책(A2-01)이다.
+
+**시험하지 않은 것**: 누적 집계 조건(문서에는 있지만 `eth_signTransaction`, `eth_signUserOperation` 에만 적용된다고 돼 있다), 배열 인자, 메인넷, 잔고가 있는 지갑에서 대납 없이 value 를 보내는 경우.
 
 ---
 
