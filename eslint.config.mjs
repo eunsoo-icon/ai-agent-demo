@@ -41,6 +41,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Foundry build output and vendored libraries.
     "contracts/**",
+    // Build output of the A2-06 test page.
+    "test/live/user-sign/dist/**",
   ]),
 ]);
 

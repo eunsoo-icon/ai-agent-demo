@@ -1,0 +1,18 @@
+:root { color-scheme: light dark; --line: #d4d4d8; --mute: #71717a; --accent: #1d4ed8; --card: #fff; --bg: #f4f4f5; }
+@media (prefers-color-scheme: dark) { :root { --line: #3f3f46; --mute: #a1a1aa; --accent: #60a5fa; --card: #18181b; --bg: #09090b; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); font: 16px/1.55 system-ui, sans-serif; }
+main { max-width: 34rem; margin: 0 auto; padding: 1.25rem 1rem 5rem; }
+h1 { font-size: 1.35rem; margin: 0 0 .25rem; } h2 { font-size: 1.05rem; margin: 2rem 0 .5rem; }
+p { margin: .4rem 0; } .mute { color: var(--mute); font-size: .88rem; } code { font-size: .85em; overflow-wrap: anywhere; }
+section, li.card { background: var(--card); border: 1px solid var(--line); border-radius: .75rem; padding: .9rem 1rem; }
+ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+button { font: inherit; min-height: 2.75rem; padding: .45rem 1rem; border-radius: .6rem; border: 1px solid var(--line); background: transparent; color: inherit; }
+button.go { background: var(--accent); border-color: var(--accent); color: #fff; } button:disabled { opacity: .45; }
+.row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin-top: .6rem; }
+.ok { color: #15803d; } .bad { color: #b91c1c; } .result { border-top: 1px solid var(--line); margin-top: .7rem; padding-top: .5rem; font-size: .9rem; }
+@media (prefers-color-scheme: dark) { .ok { color: #4ade80; } .bad { color: #f87171; } button.go { color: #0b1220; } }
+.sheet { position: fixed; inset: 0; background: #0008; display: flex; align-items: flex-end; justify-content: center; z-index: 10; }
+.sheet > div { background: var(--card); width: 100%; max-width: 34rem; max-height: 92vh; overflow: auto; border-radius: 1rem 1rem 0 0; padding: 1.1rem 1.1rem 1.6rem; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: .25rem .9rem; margin: .6rem 0; } dt { color: var(--mute); } dd { margin: 0; overflow-wrap: anywhere; }
+.step { border: 1px solid var(--line); border-radius: .6rem; padding: .6rem .8rem; margin: .5rem 0; }
