@@ -12,6 +12,8 @@ export default defineConfig({
   workers: 1,
   forbidOnly: !!process.env.CI,
   timeout: 90_000,
+  // `next dev` compiles a route on its first visit, which took just over the default 5 s on GitHub's runners.
+  expect: { timeout: 20_000 },
   reporter: 'list',
   use: { baseURL: E2E_ORIGIN, trace: 'retain-on-failure' },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
