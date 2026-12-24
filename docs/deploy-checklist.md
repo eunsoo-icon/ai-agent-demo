@@ -38,7 +38,7 @@
   5. `PRODUCTION_ORIGIN` 변수가 있으면 `poppy.json` 을 확인한다.
   - 운영 배포는 한 번에 하나만 돈다(concurrency). Actions 와 CLI 버전은 고정했다.
 - [x] `pnpm typecheck` 가 `next typegen` 을 먼저 돌린다. 깨끗한 checkout 에서는 라우트 타입(`PageProps`, `RouteContext`)이 없어 실패하던 것을 고쳤다.
-- [x] 마이그레이션은 빌드에서 돌리지 않는다. 운영자 머신에서 `drizzle-kit migrate` 로 적용한다. 0000~0006 은 적용 완료다.
+- [x] 마이그레이션은 빌드에서 돌리지 않는다. 운영자 머신에서 `drizzle-kit migrate` 로 적용한다. 0000~0007 은 적용 완료다.
 
 ### 릴리스 규칙 (계속 지킨다)
 

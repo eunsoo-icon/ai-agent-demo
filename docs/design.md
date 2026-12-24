@@ -112,7 +112,7 @@
 | SC-02 가짜 에이전트 자동 테스트 | §13.2, §13.4 |
 | SC-03 보안 요구사항별 테스트 | §11.1, §13.4 |
 | SC-04 추천 가입 1명 이상 | §13.4, §12.3 |
-| P7: FR-WAL-06, FR-WAL-07, FR-INT-12, FR-INT-14, NFR-OPS-03, SC-05 | §18 (잔고 조회 구현됨, FR-INT-14 는 구현 중) |
+| P7: FR-WAL-06, FR-WAL-07, FR-INT-12, FR-INT-14, NFR-OPS-03, SC-05 | §18 (운영 중, SC-05 충족) |
 | P8~P12 의 요구사항 | §17.8 (구조만, 상세는 단계별) |
 | C-01 Privy 또는 Web3Auth | §5.1 |
 | C-02 Google 로그인 | §4.1 |
@@ -1986,7 +1986,7 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | **P4 퀘스트 실행** | 템플릿, 실행기, 상태 기계, 4중 확인 경로(대기, 웹훅, 지연, cron), 보상 한도, 가스 예산·자동 중지, signer quorum 감시(§12.5), 원장 기록, 웹 참여 버튼 | SC-02 레벨 2 전체 흐름 통과(Anvil + Fake Wallet). 실연동 1회 성공. T-01 전부, T-02-a~c 통과 | P1 컨트랙트, P3 | **SC-02**, SC-03 |
 | **P5 웹 완성·추천·탈퇴** | 화면 전체(ko/en), 추천 코드·프롬프트·3경로 귀속·보상, 리더보드, 설정(내보내기, 탈퇴), 브라우저 에이전트 E2E, 운영 스크립트(ops:report, points:adjust, quests:sync) | 모든 Must FR 구현. §11.1 의 T-01~T-06 전부 통과 | P4 | **SC-03** |
 | **P6 공개 배포와 실사용** | Vercel 배포, env 등록, cron, Privy 웹훅 URL 등록과 실수신 확인(U-07, P1 에서 이관), 가짜 에이전트 레벨 3 게시·실행(생략, §13.2), 피클·Muse 실사용 테스트, 추천 확산 | SC-01 기록 완료, SC-04 1명 이상. 선택: `/poppy/tasks`·feedback(FR-INT-07), skill_index, MCP(FR-INT-09), 브라우저 결합(규격 §6) | P5 | **SC-01, SC-04** |
-| **P7 잔고 조회** (잔고 조회 v0.2.0 운영, SC-05 확인 전) | §18: 체인 설정, 잔고 API·화면, `wallet:read`. Poppy 미지원 에이전트의 입구(device flow, 구현 완료·배포 전) | §18.8 | P6 | SC-05 |
+| **P7 잔고 조회** (완료, 2026-12-24) | §18: 체인 설정, 잔고 API·화면, `wallet:read`. Poppy 미지원 에이전트의 입구(device flow, v0.2.1) | §18.8 | P6 | SC-05 |
 
 FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다. 우선순위가 Could 라서 표에서는 P6 에 두었다.
 
@@ -2383,7 +2383,7 @@ approval 해제(P11)는 위험을 줄이는 행동이라 4·7 에서 킬스위�
 
 ## 18. P7 설계: 잔고 조회, 체인 설정, scope 분리
 
-> **상태: 잔고 조회·체인 설정·`wallet:read` 운영 배포 (v0.2.0, 2026-12-24).** 남은 것은 운영에서 SC-05 확인(§18.8)과 FR-INT-14(§18.7, 구현 완료, 배포 전)다. 구현하면서 바뀐 점은 §18.10 에 있다.
+> **상태: 잔고 조회·체인 설정·`wallet:read` 운영 배포 (v0.2.0, 2026-12-24).** FR-INT-14(§18.7)는 v0.2.1 로 배포했다(2026-12-24). 같은 날 피클로 연결과 SC-05 를 확인해 P7 의 완료 조건을 채웠다. 구현하면서 바뀐 점은 §18.10 에 있다.
 
 ### 18.1 범위
 
@@ -2392,7 +2392,7 @@ approval 해제(P11)는 위험을 줄이는 행동이라 4·7 에서 킬스위�
 | FR-WAL-06 (Must) | 여러 체인의 네이티브·ERC-20 과 우리 배지 NFT 잔고 조회. 조회 시각 표시, 짧은 캐시 | §18.3, §18.4, §18.6 |
 | FR-WAL-07 (Must) | 지원 체인을 설정으로 관리: RPC, 탐색기, 허용 등급 | §18.2 |
 | FR-INT-12 (Must) | scope 분리: `wallet:read`. `wallet:execute` 는 P9 | §18.5 |
-| FR-INT-14 (Should) | Poppy 를 지원하지 않는 에이전트의 입구 | §18.7. device flow. 시험 통과(2026-12-24), 구현 완료, 배포 전 (§18.10) |
+| FR-INT-14 (Should) | Poppy 를 지원하지 않는 에이전트의 입구 | §18.7. device flow. v0.2.1 운영 배포, 피클로 확인(2026-12-24, §18.10) |
 | NFR-OPS-03 | 외부 API 한도 감시 | §18.4 |
 
 여러 단계가 함께 쓰는 결정은 §17 을 따른다. 온체인 실행은 바뀌지 않는다. 퀘스트 템플릿, Privy Wallet policy, 서명자, 가스 대납은 지금 그대로다. DB 마이그레이션도 없다(FR-INT-14 는 제외. `0007`, §18.7.6).
@@ -2533,7 +2533,7 @@ sequenceDiagram
 
 ### 18.7 Poppy 를 지원하지 않는 에이전트의 입구 (FR-INT-14): device flow
 
-시험용 서버(`test/live/device-flow/`, 2026-12-24 에 https://device-flow-test.vercel.app 로 배포)로 A2-07 ① 을 먼저 확인한다. 계정도 자산도 없는 별도 서비스이고, agent-quest 코드와 이어져 있지 않다.
+시험용 서버(`test/live/device-flow/`, 2026-12-24 에 https://device-flow-test.vercel.app 로 배포)로 A2-07 ① 을 먼저 확인한다. 계정도 자산도 없는 별도 서비스이고, agent-quest 코드와 이어져 있지 않다. 요구사항 v2.0 의 개발이 끝날 때까지 지우지 않고 둔다(2026-12-24, 사용자 결정).
 
 | 확인할 것 | 판정 방법 |
 |---|---|
@@ -2725,7 +2725,7 @@ RFC 10027 §6.2.1.5 는 민감하거나 값이 큰 자원에는 device flow 를 
 
 마이그레이션과 토큰 저장 → 호출자 확인 갈림길 → `/device/*` API → 승인 화면과 가입 복귀 → 연결 관리 → OpenAPI·에이전트 안내 → 가짜 에이전트와 E2E → 배포 후 피클로 SC-05 확인.
 
-배포 전에 휴대폰의 피클 앱에서 연 링크로 Google 로그인까지 되는지도 본다. 시험 서버에는 로그인이 없어 확인하지 못했다. 앱 안의 브라우저가 Google 로그인을 막으면 기본 브라우저로 여는 안내를 더한다.
+피클 앱 안에서 연 링크로도 Google 로그인이 된다(2026-12-24 확인). 그래서 기본 브라우저로 여는 안내는 더하지 않는다.
 
 #### 18.7.9 결정 (2026-12-24, 사용자 확정)
 
@@ -2778,7 +2778,9 @@ RFC 10027 §6.2.1.5 는 민감하거나 값이 큰 자원에는 device flow 를 
 | 테스트 | 단위·통합은 `test/unit/wallet`, `test/integration/wallet-balances.test.ts`. E2E 는 `test/e2e/wallet.spec.ts`(기존 연결 → 403 → 재동의 → 조회, 잔고 실패 시 화면). 검증 로직 26곳을 뒤집어 모두 잡히는 것을 확인했다 |
 | 실제 연동 | 스파이크 지갑으로 Privy 와 RPC 를 불러 두 체인의 ETH·USDC 와 배지 1개를 읽었다. ETH·USDC 는 모두 0 이라 SC-05 의 증명은 아니다 |
 | 뮤즈 시험 (2026-12-24) | **뮤즈는 지갑 잔고 조회를 스스로 거절한다.** 첫 요청 때 우리 API 를 호출한 기록이 없었다. 새 기능(`getWalletBalances`)과 재로그인 가능성을 알려 줘도 "지갑 잔고는 조회하거나 알려드릴 수 없다" 며 명세를 다시 읽지 않았다. 포인트, 순위, 퀘스트 상태는 된다고 답했다. 뮤즈가 설명한 이유: 한국 사용자에게 적용되는 금융 계정 정보 제한으로, 은행·전자지갑·투자 계정의 **잔고와 거래 내역**을 사용자 동의와 관계없이 조회·전달·활용할 수 없고 테스트넷도 예외가 아니다(뮤즈의 답이며 공식 문서로는 확인하지 않았다). 뮤즈의 제한이라 우리 쪽에서 고칠 것은 없고, 표현을 바꿔 우회시키지 않는다 |
-| 기기 연결 (FR-INT-14) | 구현 완료, **배포 전**. `src/server/oauth/device.ts`(시작, 폴링, 승인, 연결 관리), `src/server/agents/request.ts`(호출자 확인 갈림길), `src/app/api/v1/device/*`, `src/app/[lang]/device/`, 마이그레이션 `0007_device_sign_in`(운영 미적용). 운영자가 멈추려면 `INSERT INTO settings (key, value) VALUES ('device_sign_in_disabled', 'true') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();` |
+| 기기 연결 (FR-INT-14) | **v0.2.1 로 운영 배포 (2026-12-24)**. 배포 뒤 시작, 폴링, 링크 열기, 거부 규칙, Poppy 문서에 나오지 않음을 운영 서버에서 확인했다. 실제 승인과 토큰 사용은 아래 피클 확인에 있다. `src/server/oauth/device.ts`(시작, 폴링, 승인, 연결 관리), `src/server/agents/request.ts`(호출자 확인 갈림길), `src/app/api/v1/device/*`, `src/app/[lang]/device/`, 마이그레이션 `0007_device_sign_in`(운영 적용 완료). 운영자가 멈추려면 `INSERT INTO settings (key, value) VALUES ('device_sign_in_disabled', 'true') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();` |
 | 기기 연결 테스트 | T-07-h~n 은 `test/integration/device-sign-in.test.ts`, `device-connections.test.ts`, `test/unit/oauth/device.test.ts`. 브라우저 흐름(가입 → 복귀 → 승인 → 잔고 → 처리된 링크 → 해제, 코드 직접 입력 → 거부)은 `test/e2e/device.spec.ts`. 검증 로직 28곳을 뒤집어 27곳이 잡혔다. 남은 하나는 폴링의 행 잠금이다. 테스트 DB(PGlite)는 연결이 하나라 동시 실행이 실제로 겹치지 않는다. 그래서 발급을 조건부 UPDATE 로도 막았지만, 여러 연결을 쓰는 Postgres 에서 동시 폴링을 시험하지는 않았다 |
 | 로그 | 로그 마스킹에 `device_code`, `user_code` 필드와 `aq_xx_` 형태의 값을 더했다 |
-| 남은 것 | `0007` 운영 적용과 배포, 피클 앱에서 연 링크로 Google 로그인 확인, 테스트넷 ETH·USDC 를 넣은 지갑으로 화면과 탐색기 값 비교, 피클로 SC-05 확인(기기 연결 배포 뒤), 이미 연결된 에이전트의 재동의 실사용 확인 |
+| **SC-05 충족** (2026-12-24, 피클, 운영 v0.2.1) | OpenAPI 주소를 넣은 한 문장으로 요청했다. 피클이 연결을 시작했고, 사용자는 피클 앱에서 링크를 열어 Google 로그인한 뒤 30일을 골라 승인했다(quester-YX2M, 시작부터 토큰 발급까지 57초, 07:08:46 UTC). 피클이 답한 잔고는 내 페이지의 잔고와 같았다(사용자 확인). 피클이 조회한 때의 블록에서 온체인 잔고를 따로 읽으니 Base Sepolia 의 USDC 는 20, ETH 는 0 이었다. **0 이 아닌 값으로 확인한 것은 USDC 하나다.** ETH 는 0 끼리의 비교다 |
+| 토큰 재사용 (2026-12-24, 피클) | 새 대화에서 새 승인 없이 조회했다(사용자 확인). 운영 DB 에도 연결은 한 건뿐이고 잔고 조회 2회가 모두 성공했다. 보관을 부탁하는 말은 첫 요청에 넣었다 |
+| 남은 것 | 0 이 아닌 ETH 잔고 비교(선택), 이미 연결된 에이전트의 재동의 실사용 확인 |
