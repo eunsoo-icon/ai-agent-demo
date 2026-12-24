@@ -9,7 +9,8 @@ import { findAccount } from '@/server/accounts/service'
 import type { Db } from '@/server/db/client'
 import { pointsLedger } from '@/server/db/schema'
 import { ApiError } from '@/server/http/errors'
-import { verifyPoppyRequest, type PoppyDeps } from '@/server/poppy/request'
+import { verifyAgentRequest } from '@/server/agents/request'
+import type { PoppyDeps } from '@/server/poppy/request'
 import { readJsonObject } from '@/server/http/json'
 import { pointsHistory } from '@/server/points/service'
 import { referralPrompt, referralUrl } from '@/server/referrals/prompt'
@@ -43,7 +44,7 @@ export async function pointsBalance(db: Db, subjectId: string): Promise<number> 
 }
 
 export async function handleMe(request: Request, deps: PoppyDeps): Promise<Response> {
-  const v = await verifyPoppyRequest(request, deps, { requireSession: true })
+  const v = await verifyAgentRequest(request, deps, { requireSession: true })
   const token = requireScope(v, 'profile:read')
   const account = await findAccount(deps.db, token.accountId)
   // A token outliving its account cannot happen (grants cascade), but never leak another account.
@@ -65,7 +66,7 @@ export async function handleMe(request: Request, deps: PoppyDeps): Promise<Respo
 const NO_STORE = { 'Cache-Control': 'no-store' }
 
 async function signedInAccount(request: Request, deps: PoppyDeps, scope: 'profile:read' | 'profile:write') {
-  const v = await verifyPoppyRequest(request, deps, { requireSession: true })
+  const v = await verifyAgentRequest(request, deps, { requireSession: true })
   const token = requireScope(v, scope)
   const account = await findAccount(deps.db, token.accountId)
   if (!account) throw new ApiError('invalid_token', 'the access token is expired, revoked, or invalid')

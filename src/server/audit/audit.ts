@@ -21,7 +21,7 @@ export const AUDIT_METADATA = {
   'wallet.signer_policy_mismatch': z.strictObject({ signerState: z.enum(SIGNER_STATES) }),
   'wallet.signer_removed': z.strictObject({}),
   'agent.connected': z.strictObject({ grantId, scopes }),
-  'agent.token_revoked': z.strictObject({ grantId, reason: z.enum(['agent_revoked', 'refresh_reuse', 'code_reuse']) }),
+  'agent.token_revoked': z.strictObject({ grantId, reason: z.enum(['agent_revoked', 'refresh_reuse', 'code_reuse', 'superseded']) }),
   'agent.disconnected': z.strictObject({ grants: z.number().int().nonnegative() }),
   'quest.participation_requested': z.strictObject({ questId: z.string() }),
   'quest.participation_submitted': z.strictObject({ questId: z.string(), attempt: z.number().int() }),

@@ -15,6 +15,12 @@ export async function isKillSwitchOn(db: Db): Promise<boolean> {
   return row?.value === true
 }
 
+/** Operator switch for device sign-in (design §18.7.7): new requests, tokens and existing connections. */
+export async function isDeviceSignInDisabled(db: Db): Promise<boolean> {
+  const [row] = await db.select({ value: settings.value }).from(settings).where(eq(settings.key, 'device_sign_in_disabled')).limit(1)
+  return row?.value === true
+}
+
 /** Turns on-chain execution off. Never turned back on automatically (design §12.5). */
 export async function turnKillSwitchOn(db: Db, now: Date): Promise<void> {
   await db

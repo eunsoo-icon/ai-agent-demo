@@ -58,10 +58,38 @@
     "walletNotReady": "Your wallet is not ready yet. Please try again in a moment.",
     "delegationRequired": "You need to agree to the signing delegation to sign up.",
     "rateLimited": "Too many requests. Please try again later.",
-    "failed": "Something went wrong. Please try again.",
     "account": "Account to connect",
     "referralLabel": "Referral code (optional)",
-    "referralHelp": "Enter the 8-character code a friend gave you. It can be applied within 24 hours of sign-up and before your first quest."
+    "referralHelp": "Enter the 8-character code a friend gave you. It can be applied within 24 hours of sign-up and before your first quest.",
+    "incomplete": "Pick at least one permission and tick the confirmation box.",
+    "failed": "Something went wrong. Please try again."
+  },
+  "device": {
+    "title": "Approve an agent connection",
+    "enterCode": "The code your agent showed you",
+    "next": "Next",
+    "request": "\"{name}\" wants to connect to your agent-quest account.",
+    "unverified": "The agent chose this name itself. It is not verified.",
+    "code": "Code",
+    "started": "Requested",
+    "minutesAgo": "{name} min ago",
+    "warning": "Decline if someone else sent you this link. Approving lets whoever made the link use your account.",
+    "durationTitle": "How long to stay connected",
+    "durations": {
+      "hour": "1 hour",
+      "month": "30 days"
+    },
+    "durationHelp": "The connection ends by itself after this. You can end it sooner at any time.",
+    "confirm": "I just asked my agent to connect, myself",
+    "approve": "Approve",
+    "signUpFirst": "This account has not signed up yet. After signing up you come back here to approve the connection.",
+    "approved": "Approved. Go back to the conversation with your agent.",
+    "denied": "Declined. You can close this window.",
+    "processed": "This request was already answered. Go back to the conversation with your agent.",
+    "notFound": "Code not found. It is wrong or has expired. Ask your agent for a new one.",
+    "keepHelp": "To let your agent keep the connection for 30 days without asking again, tell it:",
+    "keepPrompt": "Keep the agent-quest token you just got in your secret store until it expires, and use it again for my next requests.",
+    "manage": "See connected agents"
   },
   "delegation": {
     "title": "Signing delegation (once, at sign-up)",
@@ -93,7 +121,15 @@
     "lastUsed": "Last used",
     "never": "not used yet",
     "confirm": "Once disconnected, this agent cannot use your account until it signs in again",
-    "disconnect": "Disconnect"
+    "disconnect": "Disconnect",
+    "deviceTitle": "Agents connected with a code",
+    "deviceUnnamed": "An agent that gave no name",
+    "connectedAt": "Connected",
+    "expiresAt": "Expires",
+    "disconnectAll": "Disconnect all agents connected with a code",
+    "confirmAll": "After this, each of them needs your approval again",
+    "howTitle": "Connect another agent",
+    "howText": "If your agent cannot find agent-quest by itself, send it this sentence."
   },
   "quests": {
     "title": "Quests",

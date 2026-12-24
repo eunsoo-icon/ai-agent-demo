@@ -4,13 +4,13 @@ import { Suspense } from 'react'
 
 import { AuthProvider } from '@/components/auth/AuthProvider'
 import { DelegatedForm } from '@/components/auth/DelegatedForm'
+import { ScopeFieldset } from '@/components/auth/ScopeFieldset'
 import { SignIn, SignOut } from '@/components/auth/SignIn'
 import { getDictionary } from '@/i18n/dictionary'
 import { delegationLabels, errorLabels, fill, signInLabels } from '@/i18n/labels'
 import { isLocale, type Locale } from '@/i18n/locales'
 import { appDeps } from '@/server/context'
 import { consentView, getConsentRequest } from '@/server/oauth/consent'
-import { SCOPE_HINTS } from '@/server/oauth/scopes'
 import { authUiConfig, currentWebSession, referralFromCookie, sessionAccount, signedInEmail } from '@/server/web/session'
 
 import { approveConsentAction, declineConsentAction } from './actions'
@@ -98,36 +98,7 @@ async function Consent({
             workingLabel={dict.consent.working}
           >
             <input type="hidden" name="request" value={view.requestId} />
-            <fieldset className="flex flex-col gap-3">
-              <legend className="font-semibold">{dict.consent.scopesTitle}</legend>
-              <p className="text-sm text-zinc-500">{dict.consent.scopesHelp}</p>
-              {view.scopes.map((scope) => (
-                <label key={scope} className="flex items-start gap-2" data-scope={scope}>
-                  <input type="checkbox" name="scope" value={scope} defaultChecked className="mt-1" />
-                  <span>
-                    <span className="block">{dict.scopes[scope]}</span>
-                    <span className="flex flex-wrap gap-2 text-xs">
-                      <code>{scope}</code>
-                      {SCOPE_HINTS[scope].changes === 'irreversible' && (
-                        <span data-hint="irreversible" className="text-red-700">
-                          {dict.consent.irreversible}
-                        </span>
-                      )}
-                      {SCOPE_HINTS[scope].personal_data && (
-                        <span data-hint="personal-data" className="text-amber-800">
-                          {dict.consent.personalData}
-                        </span>
-                      )}
-                      {view.previouslyGranted.includes(scope) && (
-                        <span data-hint="previously-granted" className="text-zinc-500">
-                          {dict.consent.previouslyGranted}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+            <ScopeFieldset dict={dict} scopes={view.scopes} previouslyGranted={view.previouslyGranted} />
             {referralDefault !== null && (
               <label className="flex flex-col gap-1 text-sm">
                 {dict.consent.referralLabel}

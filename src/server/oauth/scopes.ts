@@ -31,6 +31,13 @@ export const SCOPE_HINTS: Record<Scope, ScopeHint> = {
   'wallet:read': { changes: 'none', personal_data: true },
 }
 
+/**
+ * What a device connection may hold (design §18.7.3), checked when it is issued and on every use, so
+ * a scope added to SCOPES is not opened here by itself. `profile:write` is left out: it names the
+ * referrer once, the one thing someone who tricked a User into approving could profit from.
+ */
+export const DEVICE_SCOPES: readonly Scope[] = ['quests:read', 'quests:execute', 'profile:read', 'wallet:read']
+
 export function isScope(s: string): s is Scope {
   return (SCOPES as readonly string[]).includes(s)
 }

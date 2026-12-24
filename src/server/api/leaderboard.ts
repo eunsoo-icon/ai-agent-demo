@@ -2,7 +2,8 @@ import 'server-only'
 
 import { findAccount } from '@/server/accounts/service'
 import { leaderboard } from '@/server/points/service'
-import { verifyPoppyRequest, type PoppyDeps } from '@/server/poppy/request'
+import { verifyAgentRequest } from '@/server/agents/request'
+import type { PoppyDeps } from '@/server/poppy/request'
 
 import { accountWithScope } from './scope'
 
@@ -10,7 +11,7 @@ import { accountWithScope } from './scope'
 // profile:read adds `me`. Uses no Session claims, so a request without the header is answered.
 
 export async function handleLeaderboard(request: Request, deps: PoppyDeps): Promise<Response> {
-  const v = await verifyPoppyRequest(request, deps, { requireSession: false })
+  const v = await verifyAgentRequest(request, deps, { requireSession: false })
   const accountId = accountWithScope(v, 'profile:read')
   const account = accountId ? await findAccount(deps.db, accountId) : null
   const body = await leaderboard(deps.db, new Date(deps.now() * 1000), account?.subjectId)

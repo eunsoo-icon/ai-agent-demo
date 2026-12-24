@@ -1,6 +1,6 @@
 import 'server-only'
 
-import { lt, sql } from 'drizzle-orm'
+import { and, eq, lt, sql } from 'drizzle-orm'
 
 import type { RateLimit } from '../../../config/limits'
 
@@ -49,6 +49,24 @@ export function rateLimitHeaders(limit: RateLimit, h: Hit): Record<string, strin
   return {
     'RateLimit-Policy': `"${limit.name}";q=${limit.limit};w=${limit.windowSec}`,
     RateLimit: `"${limit.name}";a=${h.remaining}`,
+  }
+}
+
+/**
+ * Throws 429 when the current window is already used up, without counting. For events that are only
+ * known to count afterwards (a wrong code): check first, then `hit` when it was one.
+ */
+export async function assertNotExhausted(db: Db, limit: RateLimit, key: string, nowSec: number): Promise<void> {
+  const windowStart = Math.floor(nowSec / limit.windowSec) * limit.windowSec
+  const [row] = await db
+    .select({ count: rateLimitCounters.count })
+    .from(rateLimitCounters)
+    .where(and(eq(rateLimitCounters.key, `${limit.name}:${key}`), eq(rateLimitCounters.windowStart, new Date(windowStart * 1000))))
+    .limit(1)
+  if ((row?.count ?? 0) >= limit.limit) {
+    throw new ApiError('rate_limited', `Too many requests (${limit.name}). Retry after the indicated time.`, {
+      retryAfterSec: Math.max(1, windowStart + limit.windowSec - nowSec),
+    })
   }
 }
 

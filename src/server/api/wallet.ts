@@ -6,7 +6,8 @@ import { CHAINS, type ChainConfig } from '../../../config/chains'
 
 import { findAccount } from '@/server/accounts/service'
 import { ApiError } from '@/server/http/errors'
-import { verifyPoppyRequest, type PoppyDeps } from '@/server/poppy/request'
+import { verifyAgentRequest } from '@/server/agents/request'
+import type { PoppyDeps } from '@/server/poppy/request'
 import type { BalanceService, WalletBalancesResult } from '@/server/wallet/balances'
 
 import { requireScope } from './scope'
@@ -79,13 +80,13 @@ function toDto(walletAddress: string, r: WalletBalancesResult, fetchedAt: number
 }
 
 export async function handleWalletBalances(request: Request, deps: WalletApiDeps): Promise<Response> {
-  const v = await verifyPoppyRequest(request, deps, { requireSession: true })
+  const v = await verifyAgentRequest(request, deps, { requireSession: true })
   const token = requireScope(v, 'wallet:read')
   const chains = requestedChains(new URL(request.url))
   const account = await findAccount(deps.db, token.accountId)
   if (!account) throw new ApiError('invalid_token', 'the access token is expired, revoked, or invalid')
   const result = await deps.balances.read(
-    { channel: 'poppy', accountId: account.id, walletId: account.walletId, walletAddress: account.walletAddress },
+    { channel: v.channel, accountId: account.id, walletId: account.walletId, walletAddress: account.walletAddress },
     chains,
   )
   if (result.fetchedAt === null) {

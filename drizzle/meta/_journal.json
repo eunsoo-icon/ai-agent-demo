@@ -50,6 +50,13 @@
       "when": 1797818185978,
       "tag": "0006_referrals_withdrawal_ops",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798094403811,
+      "tag": "0007_device_sign_in",
+      "breakpoints": true
     }
   ]
 }

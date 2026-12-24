@@ -17,7 +17,7 @@ const SWEEP_ABOVE = 1_000
 
 /** Who is asking, whatever the entrance (design §17.3 V-04). The wallet always comes from the account. */
 export interface WalletCaller {
-  channel: 'poppy' | 'web'
+  channel: 'poppy' | 'token' | 'web'
   accountId: string
   walletId: string
   walletAddress: string

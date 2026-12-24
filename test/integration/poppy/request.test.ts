@@ -89,13 +89,13 @@ describe('credentials', () => {
     const headers = new Headers(req.headers)
     headers.set('Authorization', 'DPoP tok')
     // A store that would accept the token, so only the scheme check can refuse it.
-    const deps = { ...instance(), tokens: { lookup: async () => ({ clientId: agent.clientId, accountId: 'a', scopes: [] }) } }
+    const deps = { ...instance(), tokens: { lookup: async () => ({ clientId: agent.clientId, accountId: 'a', scopes: [], grantId: 'g' }), lookupDevice: async () => null } }
     expect(await code(verifyPoppyRequest(new Request(req, { headers }), deps, { requireSession: true }))).toBe('invalid_token')
   })
 
   it('accepts the same token under the Bearer scheme', async () => {
     const account = await createTestAccount(t.db, 'bearer')
-    const deps = { ...instance(), tokens: { lookup: async () => ({ clientId: agent.clientId, accountId: account.id, scopes: [] }) } }
+    const deps = { ...instance(), tokens: { lookup: async () => ({ clientId: agent.clientId, accountId: account.id, scopes: [], grantId: 'g' }), lookupDevice: async () => null } }
     const v = await verifyPoppyRequest(await signed({ accessToken: 'tok' }), deps, { requireSession: true })
     expect(v?.token?.clientId).toBe(agent.clientId)
   })
@@ -107,14 +107,14 @@ describe('credentials', () => {
   })
 
   it('rejects a token issued to another client', async () => {
-    const deps = { ...instance(), tokens: { lookup: async () => ({ clientId: 'https://other.example/a.json', accountId: 'a', scopes: [] }) } }
+    const deps = { ...instance(), tokens: { lookup: async () => ({ clientId: 'https://other.example/a.json', accountId: 'a', scopes: [], grantId: 'g' }), lookupDevice: async () => null } }
     expect(await code(verifyPoppyRequest(await signed({ accessToken: 'tok' }), deps, { requireSession: true }))).toBe('invalid_token')
   })
 
   it('accepts a token issued to the same client', async () => {
     const account = await createTestAccount(t.db, 'same-client')
-    const info = { clientId: agent.clientId, accountId: account.id, scopes: ['quests:read'] }
-    const deps = { ...instance(), tokens: { lookup: async () => info } }
+    const info = { clientId: agent.clientId, accountId: account.id, scopes: ['quests:read'], grantId: 'g' }
+    const deps = { ...instance(), tokens: { lookup: async () => info, lookupDevice: async () => null } }
     const v = await verifyPoppyRequest(await signed({ accessToken: 'tok' }), deps, { requireSession: true })
     expect(v?.token).toEqual(info)
   })

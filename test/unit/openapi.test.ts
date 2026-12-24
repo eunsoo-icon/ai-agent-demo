@@ -33,6 +33,9 @@ describe('buildOpenApi', () => {
 
   it('documents the quest, participation and account endpoints', () => {
     expect(Object.keys(spec.paths).sort()).toEqual([
+      '/device/code',
+      '/device/revoke',
+      '/device/token',
       '/leaderboard',
       '/me',
       '/me/participations',
@@ -48,7 +51,7 @@ describe('buildOpenApi', () => {
 
   it('documents joining as scope quests:execute with an empty body and the running/finished split', () => {
     const op = spec.paths['/quests/{questId}/participations'].post
-    expect(op.security).toEqual([{ poppyOAuth: ['quests:execute'] }])
+    expect(op.security).toEqual([{ poppyOAuth: ['quests:execute'] }, { deviceToken: ['quests:execute'] }])
     expect(op.requestBody.content['application/json'].schema).toEqual({ type: 'object', additionalProperties: false, maxProperties: 0 })
     expect(Object.keys(op.responses)).toEqual(expect.arrayContaining(['200', '202', '409', '503']))
     expect(spec.components.schemas.Participation).toBeDefined()
@@ -62,16 +65,25 @@ describe('buildOpenApi', () => {
   })
 
   it('names the scope each operation needs', () => {
-    expect(spec.paths['/me'].get.security).toEqual([{ poppyOAuth: ['profile:read'] }])
-    expect(spec.paths['/me/points'].get.security).toEqual([{ poppyOAuth: ['profile:read'] }])
-    expect(spec.paths['/wallet/balances'].get.security).toEqual([{ poppyOAuth: ['wallet:read'] }])
+    expect(spec.paths['/me'].get.security).toEqual([{ poppyOAuth: ['profile:read'] }, { deviceToken: ['profile:read'] }])
+    expect(spec.paths['/me/points'].get.security).toEqual([{ poppyOAuth: ['profile:read'] }, { deviceToken: ['profile:read'] }])
+    expect(spec.paths['/wallet/balances'].get.security).toEqual([{ poppyOAuth: ['wallet:read'] }, { deviceToken: ['wallet:read'] }])
     expect(spec.paths['/me/referrer'].put.security).toEqual([{ poppyOAuth: ['profile:write'] }])
-    expect(spec.paths['/leaderboard'].get.security).toEqual([{}, { poppyOAuth: ['profile:read'] }])
+    expect(spec.paths['/leaderboard'].get.security).toEqual([{}, { poppyOAuth: ['profile:read'] }, { deviceToken: ['profile:read'] }])
     expect(spec.components.schemas.SetReferrer).toMatchObject({ additionalProperties: false, required: ['code'] })
     // Quests work signed out too; a token adds my_status.
-    expect(spec.paths['/quests'].get.security).toEqual([{}, { poppyOAuth: ['quests:read'] }])
+    expect(spec.paths['/quests'].get.security).toEqual([{}, { poppyOAuth: ['quests:read'] }, { deviceToken: ['quests:read'] }])
     const quest = spec.components.schemas.Quest as { properties: Record<string, unknown> }
     expect(quest.properties).toHaveProperty('my_status')
+  })
+
+  it('offers device sign-in after Poppy, and never for profile:write (design §18.7.2, §18.7.3)', () => {
+    expect(spec.components.securitySchemes.deviceToken).toMatchObject({ type: 'http', scheme: 'bearer' })
+    expect(spec.info.description.indexOf('poppyOAuth')).toBeLessThan(spec.info.description.indexOf('device sign-in'))
+    const start = spec.paths['/device/code'].post
+    expect(start.security).toEqual([])
+    expect(JSON.stringify(start.requestBody)).toContain('urn:agent-quest:device')
+    expect(JSON.stringify(start.requestBody)).not.toContain('profile:write')
   })
 
   it('resolves every $ref', () => {

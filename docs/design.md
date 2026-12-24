@@ -1050,7 +1050,8 @@ sequenceDiagram
 | `/{lang}/quests/{id}` | 퀘스트 상세, 참여 버튼, 내 상태 | 참여 시 필요 | |
 | `/{lang}/login` | Privy Google 로그인 | — | 가입이면 위임 동의 포함 |
 | `/{lang}/me` | 내 포인트, 참여 이력(상태·tx 링크), 지갑 주소, 지갑 잔고(§18.6), 추천 코드·프롬프트 | 필요 | UC-03 |
-| `/{lang}/me/agents` | 연결된 에이전트 목록, 연결 끊기 | 필요 | FR-ACC-04 |
+| `/{lang}/me/agents` | 연결된 에이전트 목록, 연결 끊기. 코드로 연결한 에이전트는 따로(§18.7.7) | 필요 | FR-ACC-04 |
+| `/{lang}/device` | 기기 연결 승인: 코드 입력, 가입, 승인·거부 (§18.7.4) | 화면 안에서 로그인 | FR-INT-14 |
 | `/{lang}/me/settings` | 지갑 내보내기, 탈퇴 | 필요 | FR-WAL-05, FR-ACC-05 |
 | `/{lang}/leaderboard` | 리더보드 | 불필요 | |
 | `/{lang}/r/{code}` | 추천 랜딩 | 불필요 | 코드 쿠키 저장 |
@@ -1111,6 +1112,7 @@ erDiagram
   subjects ||--o{ referrals : "refers / is referred"
   accounts ||--o{ web_sessions : has
   accounts ||--o{ oauth_grants : authorizes
+  accounts |o--o{ device_authorizations : approves
   accounts ||--o{ agent_identities : "linked by"
   oauth_grants ||--o{ oauth_refresh_tokens : issues
   oauth_grants ||--o{ oauth_access_tokens : issues
@@ -1197,11 +1199,30 @@ erDiagram
     uuid id PK
     uuid account_id FK
     text client_id FK
+    text kind
+    text agent_name
     text_array scopes
     timestamptz created_at
     timestamptz last_used_at
+    timestamptz expires_at
     timestamptz revoked_at
     text revoked_reason
+  }
+  device_authorizations {
+    text device_code_hash PK
+    text user_code_hash UK
+    text agent_name
+    text_array scopes
+    timestamptz created_at
+    timestamptz expires_at
+    int interval_sec
+    timestamptz last_polled_at
+    text decision
+    timestamptz decided_at
+    uuid account_id FK
+    text_array approved_scopes
+    int duration_sec
+    timestamptz issued_at
   }
   oauth_refresh_tokens {
     text token_hash PK
@@ -1368,7 +1389,7 @@ ERD 에 없는 보조 테이블: `withdrawn_identities`(다른 테이블과 의�
 
 - `oauth_authorization_requests`: §3.3.2 의 검증된 요청. `expires_at = created + 10분`. 동의 처리 시 `consumed_at` 을 조건부 UPDATE 로 1회만 설정.
 - `oauth_codes`: `code_hash`(SHA-256), `request_id`, `grant_id`, `client_id`, `redirect_uri`, `code_challenge`, `scopes`, `expires_at`(10분), `used_at`.
-- `oauth_grants`: sign-in 1회 = 1행. `revoked_reason ∈ {agent_revoked, user_disconnected, refresh_reuse, code_reuse, account_withdrawn}`.
+- `oauth_grants`: sign-in 1회 = 1행. `revoked_reason ∈ {agent_revoked, user_disconnected, refresh_reuse, code_reuse, account_withdrawn, superseded}`. `kind`, `agent_name`, `expires_at` 은 기기 연결용이다(§18.7.6, 마이그레이션 `0007`).
 - `oauth_refresh_tokens`: 회전 사슬(`parent_hash`), `rotated_at` 이 있는 토큰이 다시 오면 grant 폐기.
 - `oauth_access_tokens`: 1시간. 검증 시 `grant.revoked_at IS NULL` 을 조인으로 확인.
 
@@ -1391,7 +1412,7 @@ ERD 에 없는 보조 테이블: `withdrawn_identities`(다른 테이블과 의�
 | `webhook_events` | `event_id` PK(svix-id), `received_at` | 웹훅 중복 제거. cron 이 7일 지난 행을 지운다 |
 | `withdrawn_identities` | `identity_hmac` bytea PK, `key_version` smallint, `withdrawn_on` date | 재가입 보상 차단 (§4.5). FK 없음 |
 | `privy_cleanup_queue` | `privy_user_id` PK, `attempts`, `next_attempt_at`, `last_error` | Privy 사용자 삭제 재시도 (§4.4). 마이그레이션 0006 |
-| `settings` | `key` PK(CHECK 로 `execution_kill_switch`, `global_gas_budget_wei` 만), `value` jsonb, `updated_at` | 전체 가스 예산, 긴급 중지 스위치. 운영자는 SQL 로 넣는다: `INSERT INTO settings (key, value) VALUES ('global_gas_budget_wei', '"50000000000000000"') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();`. 예산은 JSON 문자열(숫자만)로 넣는다(JSON 숫자도 받는다). 서버는 `value #>> '{}'` 로 텍스트를 읽는다. P5 에서 고친 버그: jsonb 매핑이 JSON 문자열을 JS 숫자로 다시 파싱해서, 2^53 을 넘는 예산을 무시했다. 예시값 0.05 ETH(5e16 wei)도 여기에 해당한다. 스위치를 끄려면 `UPDATE settings SET value = 'false' WHERE key = 'execution_kill_switch'`. 마이그레이션 `0005_quest_execution` |
+| `settings` | `key` PK(CHECK 로 `execution_kill_switch`, `global_gas_budget_wei`, `device_sign_in_disabled` 만), `value` jsonb, `updated_at` | 전체 가스 예산, 긴급 중지 스위치. 운영자는 SQL 로 넣는다: `INSERT INTO settings (key, value) VALUES ('global_gas_budget_wei', '"50000000000000000"') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();`. 예산은 JSON 문자열(숫자만)로 넣는다(JSON 숫자도 받는다). 서버는 `value #>> '{}'` 로 텍스트를 읽는다. P5 에서 고친 버그: jsonb 매핑이 JSON 문자열을 JS 숫자로 다시 파싱해서, 2^53 을 넘는 예산을 무시했다. 예시값 0.05 ETH(5e16 wei)도 여기에 해당한다. 스위치를 끄려면 `UPDATE settings SET value = 'false' WHERE key = 'execution_kill_switch'`. 마이그레이션 `0005_quest_execution` |
 
 ### 9.3 인덱스 전략
 
@@ -1483,8 +1504,9 @@ OpenAPI 에는 `securitySchemes.poppyOAuth`(type `oauth2`, `authorizationCode` f
 | GET | `/wallet/balances` | `wallet:read` | 지원 체인의 지갑 잔고 (`?chain=`, §18.3) | FR-WAL-06 |
 | GET | `/leaderboard` | 없음 | 상위 100 (+ 내 순위) | FR-RWD-03 |
 | GET | `/openapi.json` | 없음 | 명세 | FR-INT-03 |
+| POST | `/device/code`, `/device/token`, `/device/revoke` | 없음 | Poppy 미지원 에이전트의 연결 (§18.7.2) | FR-INT-14 |
 
-Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 Session 클레임 없이 동작하므로 헤더가 없어도 응답한다 (규격 §1.1 "An endpoint that uses no Session claims can handle requests without verifying"). 헤더가 있으면 검증하고 실패는 `invalid_session` 으로 알린다. 그 밖의 엔드포인트는 헤더가 없으면 `invalid_session`.
+Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 Session 클레임 없이 동작하므로 헤더가 없어도 응답한다 (규격 §1.1 "An endpoint that uses no Session claims can handle requests without verifying"). 헤더가 있으면 검증하고 실패는 `invalid_session` 으로 알린다. 그 밖의 엔드포인트는 헤더가 없으면 `invalid_session`. 예외는 기기 토큰(`aq_dt_`)이다. 이 토큰은 Session 없이 쓰고, Session 과 함께 오면 거부한다(§18.7.3).
 
 #### 스키마
 
@@ -1640,6 +1662,7 @@ T-03-a 는 git 이 커밋할 파일(추적 파일과 무시되지 않은 새 파
 | 스폰서 실행 | account | 5 회/일 | 429 `rate_limited` (예산 소진의 409 `gas_budget_exhausted` 와 구분) |
 | 잔고 조회 (외부를 부를 때만, §18.4) | account | 30 회/분 | 429. 웹 화면은 "지금 불러올 수 없음" |
 | 인가 요청 생성 | IP | 30 회/시간 | 오류 페이지 |
+| 기기 연결 시작, 폴링, 틀린 코드, 기기 토큰 요청 | §18.7.7 | §18.7.7 | 429 |
 | 토큰 엔드포인트 | client_id | 60 회/분 | 429 |
 | 신규 계정 | IP | 3 개/일 | 동의 화면에서 안내 |
 | 신규 계정 | client_id | 200 개/일 | `access_denied` 리다이렉트 |
@@ -1963,7 +1986,7 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | **P4 퀘스트 실행** | 템플릿, 실행기, 상태 기계, 4중 확인 경로(대기, 웹훅, 지연, cron), 보상 한도, 가스 예산·자동 중지, signer quorum 감시(§12.5), 원장 기록, 웹 참여 버튼 | SC-02 레벨 2 전체 흐름 통과(Anvil + Fake Wallet). 실연동 1회 성공. T-01 전부, T-02-a~c 통과 | P1 컨트랙트, P3 | **SC-02**, SC-03 |
 | **P5 웹 완성·추천·탈퇴** | 화면 전체(ko/en), 추천 코드·프롬프트·3경로 귀속·보상, 리더보드, 설정(내보내기, 탈퇴), 브라우저 에이전트 E2E, 운영 스크립트(ops:report, points:adjust, quests:sync) | 모든 Must FR 구현. §11.1 의 T-01~T-06 전부 통과 | P4 | **SC-03** |
 | **P6 공개 배포와 실사용** | Vercel 배포, env 등록, cron, Privy 웹훅 URL 등록과 실수신 확인(U-07, P1 에서 이관), 가짜 에이전트 레벨 3 게시·실행(생략, §13.2), 피클·Muse 실사용 테스트, 추천 확산 | SC-01 기록 완료, SC-04 1명 이상. 선택: `/poppy/tasks`·feedback(FR-INT-07), skill_index, MCP(FR-INT-09), 브라우저 결합(규격 §6) | P5 | **SC-01, SC-04** |
-| **P7 잔고 조회** (잔고 조회 v0.2.0 운영, SC-05 확인 전) | §18: 체인 설정, 잔고 API·화면, `wallet:read`. Poppy 미지원 에이전트의 입구는 device flow 시험 뒤 | §18.8 | P6 | SC-05 |
+| **P7 잔고 조회** (잔고 조회 v0.2.0 운영, SC-05 확인 전) | §18: 체인 설정, 잔고 API·화면, `wallet:read`. Poppy 미지원 에이전트의 입구(device flow, 구현 완료·배포 전) | §18.8 | P6 | SC-05 |
 
 FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다. 우선순위가 Could 라서 표에서는 P6 에 두었다.
 
@@ -2360,7 +2383,7 @@ approval 해제(P11)는 위험을 줄이는 행동이라 4·7 에서 킬스위�
 
 ## 18. P7 설계: 잔고 조회, 체인 설정, scope 분리
 
-> **상태: 잔고 조회·체인 설정·`wallet:read` 운영 배포 (v0.2.0, 2026-12-24).** 남은 것은 운영에서 SC-05 확인(§18.8)과 FR-INT-14(§18.7, device flow 시험 통과, 설계 확정, 구현 중)다. 구현하면서 바뀐 점은 §18.10 에 있다.
+> **상태: 잔고 조회·체인 설정·`wallet:read` 운영 배포 (v0.2.0, 2026-12-24).** 남은 것은 운영에서 SC-05 확인(§18.8)과 FR-INT-14(§18.7, 구현 완료, 배포 전)다. 구현하면서 바뀐 점은 §18.10 에 있다.
 
 ### 18.1 범위
 
@@ -2369,7 +2392,7 @@ approval 해제(P11)는 위험을 줄이는 행동이라 4·7 에서 킬스위�
 | FR-WAL-06 (Must) | 여러 체인의 네이티브·ERC-20 과 우리 배지 NFT 잔고 조회. 조회 시각 표시, 짧은 캐시 | §18.3, §18.4, §18.6 |
 | FR-WAL-07 (Must) | 지원 체인을 설정으로 관리: RPC, 탐색기, 허용 등급 | §18.2 |
 | FR-INT-12 (Must) | scope 분리: `wallet:read`. `wallet:execute` 는 P9 | §18.5 |
-| FR-INT-14 (Should) | Poppy 를 지원하지 않는 에이전트의 입구 | §18.7. device flow. 시험 통과(2026-12-24), 상세 설계 확정, 구현 중 |
+| FR-INT-14 (Should) | Poppy 를 지원하지 않는 에이전트의 입구 | §18.7. device flow. 시험 통과(2026-12-24), 구현 완료, 배포 전 (§18.10) |
 | NFR-OPS-03 | 외부 API 한도 감시 | §18.4 |
 
 여러 단계가 함께 쓰는 결정은 §17 을 따른다. 온체인 실행은 바뀌지 않는다. 퀘스트 템플릿, Privy Wallet policy, 서명자, 가스 대납은 지금 그대로다. DB 마이그레이션도 없다(FR-INT-14 는 제외. `0007`, §18.7.6).
@@ -2671,7 +2694,7 @@ RFC 10027 §6.2.1.5 는 민감하거나 값이 큰 자원에는 device flow 를 
 | `settings` | 키 `device_sign_in_disabled` 추가 |
 
 - **연결(grant)은 승인할 때가 아니라 토큰을 줄 때 만든다.** 승인만 하고 에이전트가 가져가지 않은 요청이 연결 목록에 남지 않는다. 감사 로그 `agent.connected` 도 이때 남긴다.
-- 발급은 한 트랜잭션이다. `issued_at IS NULL` 과 `decision = 'approved'` 를 조건으로 UPDATE 하고, 이긴 요청만 grant 와 토큰을 만든다. 승인과 거부도 `decision IS NULL` 조건부 UPDATE 다.
+- 발급은 한 트랜잭션이다. 요청 행을 잠그고(`FOR UPDATE`) 상태를 확인한 뒤 `issued_at IS NULL` 조건으로 UPDATE 하고, 이긴 요청만 grant 와 토큰을 만든다. 승인과 거부도 `decision IS NULL` 조건부 UPDATE 다.
 - 만료 직전에 승인한 경우를 위해 토큰은 `expires_at` 뒤 60초까지 준다. 승인은 `expires_at` 까지만 받는다.
 - 사용자 코드는 자음 20자 중 8자(RFC 8628 §6.1)다. 해시가 겹치면 다시 뽑는다.
 - cron 이 만료된 뒤 하루가 지난 `device_authorizations` 를 지운다. 그동안은 "이미 처리됨" 과 `expired_token` 을 답할 수 있다.
@@ -2755,4 +2778,7 @@ RFC 10027 §6.2.1.5 는 민감하거나 값이 큰 자원에는 device flow 를 
 | 테스트 | 단위·통합은 `test/unit/wallet`, `test/integration/wallet-balances.test.ts`. E2E 는 `test/e2e/wallet.spec.ts`(기존 연결 → 403 → 재동의 → 조회, 잔고 실패 시 화면). 검증 로직 26곳을 뒤집어 모두 잡히는 것을 확인했다 |
 | 실제 연동 | 스파이크 지갑으로 Privy 와 RPC 를 불러 두 체인의 ETH·USDC 와 배지 1개를 읽었다. ETH·USDC 는 모두 0 이라 SC-05 의 증명은 아니다 |
 | 뮤즈 시험 (2026-12-24) | **뮤즈는 지갑 잔고 조회를 스스로 거절한다.** 첫 요청 때 우리 API 를 호출한 기록이 없었다. 새 기능(`getWalletBalances`)과 재로그인 가능성을 알려 줘도 "지갑 잔고는 조회하거나 알려드릴 수 없다" 며 명세를 다시 읽지 않았다. 포인트, 순위, 퀘스트 상태는 된다고 답했다. 뮤즈가 설명한 이유: 한국 사용자에게 적용되는 금융 계정 정보 제한으로, 은행·전자지갑·투자 계정의 **잔고와 거래 내역**을 사용자 동의와 관계없이 조회·전달·활용할 수 없고 테스트넷도 예외가 아니다(뮤즈의 답이며 공식 문서로는 확인하지 않았다). 뮤즈의 제한이라 우리 쪽에서 고칠 것은 없고, 표현을 바꿔 우회시키지 않는다 |
-| 남은 것 | 테스트넷 ETH·USDC 를 넣은 지갑으로 화면과 탐색기 값 비교, 피클로 SC-05 확인(기기 연결 배포 뒤), 이미 연결된 에이전트의 재동의 실사용 확인 |
+| 기기 연결 (FR-INT-14) | 구현 완료, **배포 전**. `src/server/oauth/device.ts`(시작, 폴링, 승인, 연결 관리), `src/server/agents/request.ts`(호출자 확인 갈림길), `src/app/api/v1/device/*`, `src/app/[lang]/device/`, 마이그레이션 `0007_device_sign_in`(운영 미적용). 운영자가 멈추려면 `INSERT INTO settings (key, value) VALUES ('device_sign_in_disabled', 'true') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();` |
+| 기기 연결 테스트 | T-07-h~n 은 `test/integration/device-sign-in.test.ts`, `device-connections.test.ts`, `test/unit/oauth/device.test.ts`. 브라우저 흐름(가입 → 복귀 → 승인 → 잔고 → 처리된 링크 → 해제, 코드 직접 입력 → 거부)은 `test/e2e/device.spec.ts`. 검증 로직 28곳을 뒤집어 27곳이 잡혔다. 남은 하나는 폴링의 행 잠금이다. 테스트 DB(PGlite)는 연결이 하나라 동시 실행이 실제로 겹치지 않는다. 그래서 발급을 조건부 UPDATE 로도 막았지만, 여러 연결을 쓰는 Postgres 에서 동시 폴링을 시험하지는 않았다 |
+| 로그 | 로그 마스킹에 `device_code`, `user_code` 필드와 `aq_xx_` 형태의 값을 더했다 |
+| 남은 것 | `0007` 운영 적용과 배포, 피클 앱에서 연 링크로 Google 로그인 확인, 테스트넷 ETH·USDC 를 넣은 지갑으로 화면과 탐색기 값 비교, 피클로 SC-05 확인(기기 연결 배포 뒤), 이미 연결된 에이전트의 재동의 실사용 확인 |

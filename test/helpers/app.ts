@@ -12,6 +12,7 @@ import { handleCreateWebSession, handleDeleteWebSession } from '@/server/auth/se
 import { createWebSession, readWebSession, type WebSession } from '@/server/auth/webSession'
 import type { ExecutionAppDeps } from '@/server/context'
 import { ApiError, withErrors } from '@/server/http/errors'
+import { handleDeviceCode, handleDeviceRevoke, handleDeviceToken } from '@/server/oauth/device'
 import { handleAuthorize } from '@/server/oauth/authorize'
 import { withOAuthErrors } from '@/server/oauth/errors'
 import { handleRevoke, handleToken } from '@/server/oauth/token'
@@ -122,6 +123,9 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
   const cron = withErrors((r: Request) => handleCron(r, deps))
   const token = withOAuthErrors((r: Request) => handleToken(r, deps))
   const revoke = withOAuthErrors((r: Request) => handleRevoke(r, deps))
+  const deviceCode = withOAuthErrors((r: Request) => handleDeviceCode(r, deps))
+  const deviceToken = withOAuthErrors((r: Request) => handleDeviceToken(r, deps))
+  const deviceRevoke = withOAuthErrors((r: Request) => handleDeviceRevoke(r, deps))
   const webSession = { db: testDb.db, publicOrigin: origin, identity: deps.identity, now: clock }
   const createSession = withErrors((r: Request) => handleCreateWebSession(r, webSession))
   const deleteSession = withErrors((r: Request) => handleDeleteWebSession(r, webSession))
@@ -149,6 +153,9 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
     if (path === '/oauth/authorize' && method === 'GET') return handleAuthorize(request, deps)
     if (path === '/oauth/token' && method === 'POST') return token(request)
     if (path === '/oauth/revoke' && method === 'POST') return revoke(request)
+    if (path === '/api/v1/device/code' && method === 'POST') return deviceCode(request)
+    if (path === '/api/v1/device/token' && method === 'POST') return deviceToken(request)
+    if (path === '/api/v1/device/revoke' && method === 'POST') return deviceRevoke(request)
     if (path === '/api/web/session' && method === 'POST') return createSession(request)
     if (path === '/api/web/session' && method === 'DELETE') return deleteSession(request)
     const m = /^\/api\/v1\/quests\/([^/]+)$/.exec(path)

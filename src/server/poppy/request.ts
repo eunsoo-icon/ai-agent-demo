@@ -24,6 +24,7 @@ import {
 // Handlers receive only the verified result, never raw claims.
 
 export interface AccessTokenInfo {
+  grantId: string
   clientId: string
   accountId: string
   scopes: string[]
@@ -31,7 +32,10 @@ export interface AccessTokenInfo {
 
 /** Access token lookup (src/server/oauth/tokens.ts). */
 export interface AccessTokenStore {
+  /** Tokens from Poppy sign-in. */
   lookup(token: string, nowSec: number): Promise<AccessTokenInfo | null>
+  /** Tokens of device connections (design §18.7.3). */
+  lookupDevice(token: string, nowSec: number): Promise<AccessTokenInfo | null>
 }
 
 export interface PoppyDeps {
@@ -82,6 +86,13 @@ function userKey(clientId: string, userId: string): string {
   return createHash('sha256').update(`${clientId}\n${userId}`).digest('base64url').slice(0, 22)
 }
 
+export function assertNoUrlCredentials(request: Request): void {
+  const { searchParams } = new URL(request.url)
+  if (CREDENTIAL_QUERY_PARAMS.some((p) => searchParams.has(p))) {
+    throw new ApiError('invalid_request', 'credentials must not be sent in the URL')
+  }
+}
+
 export interface VerifyRequestOptions {
   /** True when handling depends on Session claims (spec §5.3): a missing header is then rejected. */
   requireSession: boolean
@@ -99,14 +110,11 @@ export async function verifyPoppyRequest(
   const now = deps.now()
   await enforce(deps.db, LIMITS.unverifiedPerIp, ipKey(clientIp(request)), now)
 
-  const url = new URL(request.url)
-  if (CREDENTIAL_QUERY_PARAMS.some((p) => url.searchParams.has(p))) {
-    throw new ApiError('invalid_request', 'credentials must not be sent in the URL')
-  }
+  assertNoUrlCredentials(request)
 
   const sessionJwt = request.headers.get('poppy-session')
   if (!sessionJwt) {
-    if (opts.requireSession) throw new ApiError('invalid_session', 'Poppy-Session header is required')
+    if (opts.requireSession) throw new ApiError('invalid_session', `Poppy-Session header is required. Agents that do not support Poppy: see ${deps.publicOrigin}/docs/agents`)
     return null
   }
 

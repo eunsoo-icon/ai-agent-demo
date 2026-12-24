@@ -1,8 +1,9 @@
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { accounts, participations, pointsLedger, quests, subjects } from '@/server/db/schema'
+import { accounts, deviceAuthorizations, oauthGrants, participations, pointsLedger, quests, subjects } from '@/server/db/schema'
 
+import { createTestAccount } from '../../helpers/accounts'
 import { createTestDb, type TestDb } from '../../helpers/db'
 
 let t: TestDb
@@ -213,5 +214,25 @@ describe('participations constraints (FR-QST-04, NFR-REL-01)', () => {
     await t.db.delete(accounts).where(eq(accounts.id, acc.id))
     const [after] = await t.db.select().from(participations).where(eq(participations.id, p.id))
     expect(after.accountId).toBeNull()
+  })
+})
+
+describe('device sign-in constraints (design §18.7.6)', () => {
+  const request = { deviceCodeHash: 'd', userCodeHash: 'u', scopes: ['quests:read'], createdAt: new Date(), expiresAt: new Date(Date.now() + 600_000), intervalSec: 5 }
+
+  it('gives an expiry to device connections and only to them', async () => {
+    const a = await createTestAccount(t.db, 'grants')
+    const grant = { accountId: a.id, clientId: 'c', scopes: ['quests:read'] }
+    expect(await pgError(t.db.insert(oauthGrants).values({ ...grant, kind: 'device' }))).toContain('grants_kind_ck')
+    expect(await pgError(t.db.insert(oauthGrants).values({ ...grant, expiresAt: new Date() }))).toContain('grants_kind_ck')
+    const [plain] = await t.db.insert(oauthGrants).values(grant).returning()
+    expect(plain.kind).toBe('poppy')
+  })
+
+  it('refuses an approval without an account, scopes and a duration, and a token without an approval', async () => {
+    const values = (over: object) => t.db.insert(deviceAuthorizations).values({ ...request, ...over })
+    expect(await pgError(values({ decision: 'approved', decidedAt: new Date() }))).toContain('device_approved_ck')
+    expect(await pgError(values({ issuedAt: new Date() }))).toContain('device_issued_ck')
+    await values({})
   })
 })

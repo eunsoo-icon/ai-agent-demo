@@ -1,7 +1,8 @@
 import 'server-only'
 
 import { ApiError } from '@/server/http/errors'
-import { verifyPoppyRequest, type PoppyDeps } from '@/server/poppy/request'
+import { verifyAgentRequest } from '@/server/agents/request'
+import type { PoppyDeps } from '@/server/poppy/request'
 import {
   getParticipation,
   joinQuest,
@@ -46,7 +47,7 @@ function participationResponse(dto: ParticipationDto, origin: string): Response 
 }
 
 export async function handleJoinQuest(request: Request, deps: ParticipationDeps, questId: string): Promise<Response> {
-  const v = await verifyPoppyRequest(request, deps, { requireSession: true })
+  const v = await verifyAgentRequest(request, deps, { requireSession: true })
   const token = requireScope(v, 'quests:execute')
   await assertEmptyBody(request)
   if (!QUEST_ID.test(questId)) throw new ApiError('quest_not_found', 'no such quest')
@@ -55,7 +56,7 @@ export async function handleJoinQuest(request: Request, deps: ParticipationDeps,
 }
 
 export async function handleGetParticipation(request: Request, deps: ParticipationDeps, id: string): Promise<Response> {
-  const v = await verifyPoppyRequest(request, deps, { requireSession: true })
+  const v = await verifyAgentRequest(request, deps, { requireSession: true })
   const token = requireScope(v, 'quests:read')
   if (!UUID.test(id)) throw new ApiError('participation_not_found', 'no such participation')
   const p = await getParticipation(deps, token.accountId, id)
@@ -64,7 +65,7 @@ export async function handleGetParticipation(request: Request, deps: Participati
 }
 
 export async function handleListMyParticipations(request: Request, deps: ParticipationDeps): Promise<Response> {
-  const v = await verifyPoppyRequest(request, deps, { requireSession: true })
+  const v = await verifyAgentRequest(request, deps, { requireSession: true })
   const token = requireScope(v, 'quests:read')
   const url = new URL(request.url)
   const { items, nextCursor } = await listParticipations(deps, token.accountId, {

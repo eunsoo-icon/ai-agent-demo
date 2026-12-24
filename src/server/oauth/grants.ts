@@ -12,6 +12,7 @@ import { activeGrantIds, revokeGrant } from './tokens'
 
 // Connected agents for the web (FR-ACC-04, UC-06; design §8.1 /me/agents): one row per agent, and
 // disconnect revokes every active grant of that agent (spec §5.5: its refresh tokens stop working).
+// Device connections are listed separately (device.ts).
 
 const log = createLogger('oauth')
 
@@ -35,7 +36,7 @@ export async function listConnectedAgents(db: Db, accountId: string): Promise<Co
     })
     .from(oauthGrants)
     .leftJoin(poppyClients, eq(poppyClients.clientId, oauthGrants.clientId))
-    .where(and(eq(oauthGrants.accountId, accountId), isNull(oauthGrants.revokedAt)))
+    .where(and(eq(oauthGrants.accountId, accountId), eq(oauthGrants.kind, 'poppy'), isNull(oauthGrants.revokedAt)))
     .orderBy(asc(oauthGrants.createdAt))
   const byClient = new Map<string, ConnectedAgent>()
   for (const r of rows) {

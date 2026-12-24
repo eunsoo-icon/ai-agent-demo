@@ -5,7 +5,8 @@ import { z } from 'zod'
 import { CHAINS } from '../../../config/chains'
 
 import { ERROR_STATUS } from '@/server/http/errors'
-import { SCOPE_DESCRIPTIONS } from '@/server/oauth/scopes'
+import { DEVICE_CLIENT_ID, DEVICE_CODE_TTL_SEC, DEVICE_GRANT_TYPE, DEVICE_POLL_INTERVAL_SEC, MAX_AGENT_NAME } from '@/server/oauth/device'
+import { DEVICE_SCOPES, SCOPE_DESCRIPTIONS, type Scope } from '@/server/oauth/scopes'
 import { LeaderboardSchema, PointsHistorySchema } from '@/server/points/service'
 import { ParticipationListSchema, ParticipationSchema } from '@/server/quests/participation'
 import { QuestSchema } from '@/server/quests/service'
@@ -17,7 +18,7 @@ import { WalletBalancesSchema } from './wallet'
 // (FR-INT-03; design §10.1). English only (D-02). P3 adds the oauth2 security scheme, whose scope
 // texts are the poppy.json auth.scopes texts (spec §4.7), and the account endpoint. P4 adds joining a
 // quest and reading participations. P5 adds point history, setting a referrer and the leaderboard. P7
-// adds wallet balances.
+// adds wallet balances and device sign-in for agents without Poppy support (design §18.7.2).
 
 const QuestListSchema = z.object({ quests: z.array(QuestSchema) })
 
@@ -58,13 +59,121 @@ const errorResponse = (description: string) => ({ description, content: { 'appli
 const poppyHeaders = [{ $ref: '#/components/parameters/PoppySession' }, { $ref: '#/components/parameters/PoppyVersion' }]
 
 /** Works signed out; a token with the scope adds the caller's own data. */
-const optionalScope = (scope: string) => [{}, { poppyOAuth: [scope] }]
-const requiredScope = (scope: string) => [{ poppyOAuth: [scope] }]
+const optionalScope = (scope: Scope) => [{}, ...requiredScope(scope)]
+/** Poppy first. A device token works only where its scopes reach (OpenAPI 3.1: roles for http bearer). */
+const requiredScope = (scope: Scope) => [{ poppyOAuth: [scope] }, ...(DEVICE_SCOPES.includes(scope) ? [{ deviceToken: [scope] }] : [])]
+
+const deviceErrors = {
+  '400': errorResponse('An OAuth error (RFC 6749 §5.2, RFC 8628 §3.5).'),
+  '429': {
+    ...errorResponse('`rate_limited`. Wait for `Retry-After` seconds.'),
+    headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } },
+  },
+  '503': {
+    ...errorResponse('`temporarily_unavailable`: device sign-in is turned off for now.'),
+    headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } },
+  },
+}
+const deviceForm = (properties: Record<string, unknown>, required: string[]) => ({
+  required: true,
+  content: { 'application/x-www-form-urlencoded': { schema: { type: 'object', properties, required } } },
+})
+const deviceClientId = { type: 'string', const: DEVICE_CLIENT_ID, description: 'The same fixed value for every agent. Not a secret.' }
+
+/** RFC 8628 for agents that do not support Poppy. Not advertised in the Poppy or OAuth metadata. */
+const devicePaths = {
+  '/device/code': {
+    post: {
+      operationId: 'startDeviceSignIn',
+      summary: 'Device sign-in, step 1: get a code (only for agents without Poppy support)',
+      description:
+        'Show the user `verification_uri_complete` as a link, and `user_code`. They sign in, pick permissions and approve in their browser. Then poll `/device/token`. If you already hold an unexpired token, use it instead of starting again.',
+      security: [],
+      requestBody: deviceForm(
+        {
+          client_id: deviceClientId,
+          scope: { type: 'string', description: `Space-separated. One or more of: ${DEVICE_SCOPES.join(' ')}. Ask only for what you need.`, examples: ['quests:read wallet:read'] },
+          agent_name: { type: 'string', description: `Your name, shown to the user as unverified. At most ${MAX_AGENT_NAME} characters are kept.` },
+        },
+        ['client_id', 'scope'],
+      ),
+      responses: {
+        '200': {
+          description: 'The codes. Keep `device_code` to yourself; show the user the link and `user_code`.',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  device_code: { type: 'string' },
+                  user_code: { type: 'string', examples: ['BCDF-GHJK'] },
+                  verification_uri: { type: 'string', format: 'uri' },
+                  verification_uri_complete: { type: 'string', format: 'uri' },
+                  expires_in: { type: 'integer', examples: [DEVICE_CODE_TTL_SEC] },
+                  interval: { type: 'integer', examples: [DEVICE_POLL_INTERVAL_SEC] },
+                },
+                required: ['device_code', 'user_code', 'verification_uri', 'verification_uri_complete', 'expires_in', 'interval'],
+              },
+            },
+          },
+        },
+        ...deviceErrors,
+      },
+    },
+  },
+  '/device/token': {
+    post: {
+      operationId: 'pollDeviceToken',
+      summary: 'Device sign-in, step 2: poll for the token',
+      description: [
+        'Call every `interval` seconds until the user answers; no need to wait for them to say so.',
+        '`authorization_pending`: keep polling. `slow_down`: add 5 seconds to the interval. `access_denied`: the user declined, stop. `expired_token` or `invalid_grant`: start again only if the user still wants to connect.',
+      ].join(' '),
+      security: [],
+      requestBody: deviceForm(
+        { grant_type: { type: 'string', const: DEVICE_GRANT_TYPE }, client_id: deviceClientId, device_code: { type: 'string' } },
+        ['grant_type', 'client_id', 'device_code'],
+      ),
+      responses: {
+        '200': {
+          description:
+            'The token. Keep it in your secret store and reuse it until it expires; there is no refresh token. The user picks how long it lasts (`expires_in`) and may approve fewer scopes (`scope`). Never show it to the user.',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  access_token: { type: 'string' },
+                  token_type: { type: 'string', const: 'Bearer' },
+                  expires_in: { type: 'integer' },
+                  scope: { type: 'string' },
+                  note: { type: 'string' },
+                },
+                required: ['access_token', 'token_type', 'expires_in', 'scope'],
+              },
+            },
+          },
+        },
+        ...deviceErrors,
+      },
+    },
+  },
+  '/device/revoke': {
+    post: {
+      operationId: 'revokeDeviceToken',
+      summary: 'End a device connection',
+      description: 'Send the token you hold when the user asks you to disconnect. Always 200 for a well-formed request.',
+      security: [],
+      requestBody: deviceForm({ token: { type: 'string' } }, ['token']),
+      responses: { '200': { description: 'The connection is ended, or there was none.' }, '400': deviceErrors['400'], '429': deviceErrors['429'] },
+    },
+  },
+}
 
 const authErrors = {
   '401': {
     description:
-      'No token (`WWW-Authenticate: Bearer` naming the scope, no body) or `invalid_token`: sign in again or refresh the token.',
+      'No token (`WWW-Authenticate: Bearer` naming the scope, no body) or `invalid_token`: sign in again, or refresh the token if you have a refresh token.',
   },
   '403': errorResponse('`insufficient_scope`. `WWW-Authenticate` names the scope to ask for.'),
 }
@@ -82,21 +191,25 @@ export function buildOpenApi(publicOrigin: string) {
     openapi: '3.1.0',
     info: {
       title: 'agent-quest API',
-      version: '1.0.0-p7',
+      version: '1.1.0-p7',
       description: [
         'Testnet quests a personal agent can do for its user. Rewards are points for a leaderboard; points have no cash value.',
         '',
-        'Every request from a Personal Agent carries `Poppy-Session` and `Poppy-Version: 1.0` (Personal Agent Protocol 1.0).',
+        'If you support the Personal Agent Protocol (Poppy), sign in with `poppyOAuth`. If you do not, use device sign-in: POST `/device/code`, show the user the link, poll `/device/token`, then send the token as `Authorization: Bearer` (`deviceToken`). Keep that token in your secret store and reuse it until it expires.',
+        '',
+        'Every request from a Poppy agent carries `Poppy-Session` and `Poppy-Version: 1.0` (Personal Agent Protocol 1.0).',
         'Endpoints that do not need the Session still verify the header when it is sent and reject a bad one with `invalid_session`.',
         'Never send tokens or Session JWTs in the URL.',
         '',
-        'Signed-in requests also carry `Authorization: Bearer <access_token>` from Direct Sign-In (see `poppyOAuth`).',
+        'Signed-in requests of a Poppy agent also carry `Authorization: Bearer <access_token>` from Direct Sign-In (see `poppyOAuth`).',
+        'Requests with a device token carry no Poppy headers; `Poppy-Session` together with a device token is refused with `invalid_request`.',
         'Errors are `{ "error": "<code>", "error_description": "..." }`. Responses with 429 or 503 include `Retry-After` in seconds.',
         'The service does not read an `Idempotency-Key` header: joining a quest is idempotent by account and quest, so sending the same POST again is always safe.',
       ].join('\n'),
     },
     servers: [{ url: `${new URL(publicOrigin).origin}/api/v1` }],
     paths: {
+      ...devicePaths,
       '/quests': {
         get: {
           operationId: 'listQuests',
@@ -316,13 +429,18 @@ export function buildOpenApi(publicOrigin: string) {
             },
           },
         },
+        deviceToken: {
+          type: 'http',
+          scheme: 'bearer',
+          description: 'For agents that do not support Poppy: the token from `/device/token` (RFC 8628 device flow). No other header is needed.',
+        },
       },
       parameters: {
         PoppySession: {
           name: 'Poppy-Session',
           in: 'header',
           required: false,
-          description: 'Session JWT (Personal Agent Protocol 1.0 §5.2). Required on endpoints that use Session claims.',
+          description: 'Session JWT (Personal Agent Protocol 1.0 §5.2). Required on endpoints that use Session claims, except with a device token, which must be sent without it.',
           schema: { type: 'string' },
         },
         PoppyVersion: {

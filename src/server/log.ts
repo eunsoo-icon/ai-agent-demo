@@ -12,12 +12,14 @@ export const REDACTED = '[redacted]'
 
 // Field names whose values are always secret, whatever they look like.
 const SECRET_KEY =
-  /^(authorization|cookie|set-cookie|poppy-session|code|code_verifier|codeverifier)$|(secret|token|password|private_?key|jwk|assertion|session_?jwt)$/i
+  /^(authorization|cookie|set-cookie|poppy-session|code|device_?code|user_?code|code_verifier|codeverifier)$|(secret|token|password|private_?key|jwk|assertion|session_?jwt)$/i
 
 // Value shapes that are secret wherever they appear: JWT/JWS compact form, bearer/DPoP credentials,
 // PEM private key blocks.
 const JWT_LIKE = /eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g
 const AUTH_SCHEME = /\b(Bearer|DPoP)\s+[A-Za-z0-9._~+/=-]+/gi
+// Tokens and device codes this service issues.
+const OWN_TOKEN = /\baq_[a-z]{2}_[A-Za-z0-9_-]+/g
 const PEM_BLOCK = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g
 
 const MAX_DEPTH = 6
@@ -27,6 +29,7 @@ export function maskString(value: string): string {
     .replace(PEM_BLOCK, REDACTED)
     .replace(AUTH_SCHEME, (_m, scheme: string) => `${scheme} ${REDACTED}`)
     .replace(JWT_LIKE, REDACTED)
+    .replace(OWN_TOKEN, REDACTED)
 }
 
 /** Returns a copy of `value` that is safe to log. */

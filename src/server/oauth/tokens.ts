@@ -5,10 +5,10 @@ import { and, eq, gt, isNull, lt } from 'drizzle-orm'
 import { recordAudit } from '@/server/audit/audit'
 import { randomToken, sha256 } from '@/server/crypto'
 import type { Db } from '@/server/db/client'
-import { accounts, GRANT_REVOKED_REASONS, oauthAccessTokens, oauthGrants, oauthRefreshTokens } from '@/server/db/schema'
+import { accounts, GRANT_REVOKED_REASONS, type GRANT_KINDS, oauthAccessTokens, oauthGrants, oauthRefreshTokens } from '@/server/db/schema'
 import type { AccessTokenInfo, AccessTokenStore } from '@/server/poppy/request'
 
-import { isScope, type Scope } from './scopes'
+import { DEVICE_SCOPES, isScope, type Scope } from './scopes'
 
 // Token lifetimes (design §3.5) and the token families behind them (design K-04).
 
@@ -16,6 +16,11 @@ export const ACCESS_TOKEN_TTL_SEC = 60 * 60
 export const REFRESH_TOKEN_MAX_SEC = 90 * 24 * 60 * 60
 export const REFRESH_TOKEN_IDLE_SEC = 30 * 24 * 60 * 60
 const GRANT_LAST_USED_RESOLUTION_SEC = 60
+
+export const ACCESS_TOKEN_PREFIX = 'aq_at_'
+/** Tokens of device connections, used without a Poppy Session (design §18.7.3). */
+export const DEVICE_TOKEN_PREFIX = 'aq_dt_'
+type TokenPrefix = typeof ACCESS_TOKEN_PREFIX | typeof DEVICE_TOKEN_PREFIX
 
 export type GrantRevokedReason = (typeof GRANT_REVOKED_REASONS)[number]
 
@@ -37,15 +42,16 @@ export async function issueAccessToken(
   grant: { id: string; clientId: string },
   scopes: readonly Scope[],
   now: Date,
+  opts: { prefix: TokenPrefix; ttlSec: number } = { prefix: ACCESS_TOKEN_PREFIX, ttlSec: ACCESS_TOKEN_TTL_SEC },
 ): Promise<string> {
-  const token = randomToken(32, 'aq_at_')
+  const token = randomToken(32, opts.prefix)
   await db.insert(oauthAccessTokens).values({
     tokenHash: sha256(token),
     grantId: grant.id,
     clientId: grant.clientId,
     scopes: [...scopes],
     createdAt: now,
-    expiresAt: new Date(now.getTime() + ACCESS_TOKEN_TTL_SEC * 1000),
+    expiresAt: new Date(now.getTime() + opts.ttlSec * 1000),
   })
   return token
 }
@@ -100,12 +106,25 @@ export async function revokeGrant(
   return true
 }
 
-/** Access token lookup for resources (spec §5.3 check 3, §7): unexpired and its grant not revoked. */
+/**
+ * Access token lookup for resources (spec §5.3 check 3, §7): unexpired and its grant not revoked.
+ * The two kinds never stand in for each other: the prefix and the grant's stored kind must agree
+ * (design §18.7.3).
+ */
 export class PgAccessTokenStore implements AccessTokenStore {
   constructor(private readonly db: Db) {}
 
-  async lookup(token: string, nowSec: number): Promise<AccessTokenInfo | null> {
-    if (!token.startsWith('aq_at_') || token.length > 100) return null
+  lookup(token: string, nowSec: number): Promise<AccessTokenInfo | null> {
+    return this.find(token, nowSec, ACCESS_TOKEN_PREFIX, 'poppy')
+  }
+
+  async lookupDevice(token: string, nowSec: number): Promise<AccessTokenInfo | null> {
+    const info = await this.find(token, nowSec, DEVICE_TOKEN_PREFIX, 'device')
+    return info && { ...info, scopes: info.scopes.filter((s) => (DEVICE_SCOPES as readonly string[]).includes(s)) }
+  }
+
+  private async find(token: string, nowSec: number, prefix: TokenPrefix, kind: (typeof GRANT_KINDS)[number]): Promise<AccessTokenInfo | null> {
+    if (!token.startsWith(prefix) || token.length > 100) return null
     const now = new Date(nowSec * 1000)
     const [row] = await this.db
       .select({
@@ -122,6 +141,7 @@ export class PgAccessTokenStore implements AccessTokenStore {
           eq(oauthAccessTokens.tokenHash, sha256(token)),
           gt(oauthAccessTokens.expiresAt, now),
           isNull(oauthGrants.revokedAt),
+          eq(oauthGrants.kind, kind),
         ),
       )
       .limit(1)
@@ -129,7 +149,7 @@ export class PgAccessTokenStore implements AccessTokenStore {
     if (!row.lastUsedAt || nowSec * 1000 - row.lastUsedAt.getTime() > GRANT_LAST_USED_RESOLUTION_SEC * 1000) {
       await this.db.update(oauthGrants).set({ lastUsedAt: now }).where(eq(oauthGrants.id, row.grantId))
     }
-    return { clientId: row.clientId, accountId: row.accountId, scopes: row.scopes.filter(isScope) }
+    return { grantId: row.grantId, clientId: row.clientId, accountId: row.accountId, scopes: row.scopes.filter(isScope) }
   }
 }
 

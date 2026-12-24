@@ -25,7 +25,7 @@ const log = createLogger('oauth')
 const CODE_VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/
 const MAX_FORM_BYTES = 16 * 1024
 // Credentials never travel in a URL (spec §5.6).
-const URL_CREDENTIALS = ['client_assertion', 'code', 'code_verifier', 'refresh_token', 'token']
+const URL_CREDENTIALS = ['client_assertion', 'code', 'code_verifier', 'device_code', 'refresh_token', 'token']
 
 /** Reads an application/x-www-form-urlencoded body; anything else is invalid_request. */
 export async function readForm(request: Request): Promise<URLSearchParams> {
@@ -39,7 +39,7 @@ export async function readForm(request: Request): Promise<URLSearchParams> {
   return new URLSearchParams(text)
 }
 
-function one(form: URLSearchParams, name: string): string | null {
+export function one(form: URLSearchParams, name: string): string | null {
   const all = form.getAll(name)
   if (all.length > 1) throw new OAuthError('invalid_request', `${name} must appear once`)
   return all[0] ?? null

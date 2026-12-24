@@ -10,6 +10,7 @@ import { appDeps } from '@/server/context'
 import { ApiError } from '@/server/http/errors'
 import { createLogger } from '@/server/log'
 import { ConsentRequestGone, DelegationConsentRequired } from '@/server/oauth/consent'
+import { DeviceApprovalIncomplete, DeviceRequestGone } from '@/server/oauth/device'
 import { normalizeReferralCode } from '@/server/referrals/service'
 import { clientIpFromHeaders } from '@/server/poppy/request'
 
@@ -72,7 +73,8 @@ export function authUiConfig(): AuthUiConfig {
 
 /** Maps what sign-up and consent can throw to a message key on the page. */
 export function webActionError(e: unknown): WebActionError {
-  if (e instanceof ConsentRequestGone) return 'expired'
+  if (e instanceof ConsentRequestGone || e instanceof DeviceRequestGone) return 'expired'
+  if (e instanceof DeviceApprovalIncomplete) return 'incomplete'
   if (e instanceof DelegationConsentRequired) return 'delegationRequired'
   if (e instanceof ApiError && e.code === 'wallet_not_ready') return 'walletNotReady'
   if (e instanceof ApiError && e.code === 'rate_limited') return 'rateLimited'

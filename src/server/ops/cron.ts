@@ -5,6 +5,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { and, isNotNull, lt, or } from 'drizzle-orm'
 
 import {
+  deviceAuthorizations,
   oauthAccessTokens,
   oauthAuthorizationRequests,
   oauthCodes,
@@ -52,6 +53,11 @@ export async function cleanupExpired(db: Db, now: Date): Promise<Record<string, 
     db.delete(rateLimitCounters).where(lt(rateLimitCounters.windowStart, new Date(now.getTime() - DAY_MS))).returning({ k: rateLimitCounters.windowStart }),
   )
   await del('oauth_authorization_requests', db.delete(oauthAuthorizationRequests).where(lt(oauthAuthorizationRequests.expiresAt, now)).returning({ k: oauthAuthorizationRequests.expiresAt }))
+  // Kept a day past expiry, so a late poll or a reopened link still gets the right answer (design §18.7.6).
+  await del(
+    'device_authorizations',
+    db.delete(deviceAuthorizations).where(lt(deviceAuthorizations.expiresAt, new Date(now.getTime() - DAY_MS))).returning({ k: deviceAuthorizations.expiresAt }),
+  )
   await del('oauth_codes', db.delete(oauthCodes).where(lt(oauthCodes.expiresAt, now)).returning({ k: oauthCodes.expiresAt }))
   await del('oauth_access_tokens', db.delete(oauthAccessTokens).where(lt(oauthAccessTokens.expiresAt, now)).returning({ k: oauthAccessTokens.expiresAt }))
   await del('oauth_refresh_tokens', db.delete(oauthRefreshTokens).where(lt(oauthRefreshTokens.expiresAt, now)).returning({ k: oauthRefreshTokens.expiresAt }))

@@ -14,6 +14,11 @@ export const OAUTH_ERROR_STATUS = {
   invalid_scope: 400,
   invalid_target: 400,
   unsupported_token_type: 400,
+  // RFC 8628 §3.5
+  authorization_pending: 400,
+  slow_down: 400,
+  access_denied: 400,
+  expired_token: 400,
   rate_limited: 429,
   temporarily_unavailable: 503,
 } as const
@@ -51,7 +56,8 @@ export function withOAuthErrors<A extends unknown[]>(handler: (...args: A) => Pr
     } catch (err) {
       if (err instanceof OAuthError) {
         // Every refusal, so an agent that stops partway through sign-in can be diagnosed from logs.
-        log.info('request refused', { error: err.code, reason: err.message })
+        // A waiting agent polls every few seconds; that is not a refusal.
+        if (err.code !== 'authorization_pending') log.info('request refused', { error: err.code, reason: err.message })
         return oauthErrorResponse(err)
       }
       log.error('unhandled error', { error: err })

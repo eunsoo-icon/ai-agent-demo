@@ -3,6 +3,7 @@
 // P3: web sessions, OAuth, agent identities, audit events, withdrawn identities.
 // P4: settings (kill switch, global gas budget), webhook event de-duplication.
 // P5: referrals, Privy user deletion queue, hourly API usage.
+// P7: device sign-in for agents without Poppy (design §18.7.6).
 // Append-only triggers (points_ledger, audit_events) live in custom SQL migrations.
 
 import { sql } from 'drizzle-orm'
@@ -278,7 +279,12 @@ export const GRANT_REVOKED_REASONS = [
   'refresh_reuse',
   'code_reuse',
   'account_withdrawn',
+  // The oldest of too many device connections (design §18.7.7).
+  'superseded',
 ] as const
+
+/** How the agent signed in: Poppy Direct Sign-In, or a code the User approved (design §18.7). */
+export const GRANT_KINDS = ['poppy', 'device'] as const
 
 /** A verified authorization request, waiting for the User on the consent page (design §3.3.2). */
 export const oauthAuthorizationRequests = pgTable(
@@ -307,13 +313,19 @@ export const oauthGrants = pgTable(
       .notNull()
       .references(() => accounts.id, { onDelete: 'cascade' }),
     clientId: text('client_id').notNull(),
+    kind: text('kind', { enum: GRANT_KINDS }).notNull().default('poppy'),
+    /** The name a device client gave itself. Never verified. */
+    agentName: text('agent_name'),
     scopes: text('scopes').array().notNull(),
     createdAt: tstz('created_at').notNull().defaultNow(),
+    /** Device connections only: they end by themselves. */
+    expiresAt: tstz('expires_at'),
     lastUsedAt: tstz('last_used_at'),
     revokedAt: tstz('revoked_at'),
     revokedReason: text('revoked_reason', { enum: GRANT_REVOKED_REASONS }),
   },
   (t) => [
+    check('grants_kind_ck', sql`${t.kind} IN (${inList(GRANT_KINDS)}) AND (${t.kind} = 'device') = (${t.expiresAt} IS NOT NULL)`),
     check(
       'grants_revoked_ck',
       sql`(${t.revokedAt} IS NULL) = (${t.revokedReason} IS NULL) AND (${t.revokedReason} IS NULL OR ${t.revokedReason} IN (${inList(GRANT_REVOKED_REASONS)}))`,
@@ -371,6 +383,46 @@ export const oauthAccessTokens = pgTable(
     expiresAt: tstz('expires_at').notNull(),
   },
   (t) => [index('access_expires_idx').on(t.expiresAt), index('access_grant_idx').on(t.grantId)],
+)
+
+export const DEVICE_DECISIONS = ['approved', 'denied'] as const
+
+/**
+ * Device sign-in requests (RFC 8628; design §18.7.6). Both codes are stored as SHA-256 only. The
+ * connection (oauth_grants) is made when the agent collects the token, not when the User approves.
+ */
+export const deviceAuthorizations = pgTable(
+  'device_authorizations',
+  {
+    deviceCodeHash: text('device_code_hash').primaryKey(),
+    userCodeHash: text('user_code_hash').notNull().unique(),
+    agentName: text('agent_name'),
+    scopes: text('scopes').array().notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+    expiresAt: tstz('expires_at').notNull(),
+    intervalSec: integer('interval_sec').notNull(),
+    lastPolledAt: tstz('last_polled_at'),
+    decision: text('decision', { enum: DEVICE_DECISIONS }),
+    decidedAt: tstz('decided_at'),
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'cascade' }),
+    approvedScopes: text('approved_scopes').array(),
+    durationSec: integer('duration_sec'),
+    issuedAt: tstz('issued_at'),
+  },
+  (t) => [
+    check(
+      'device_decision_ck',
+      sql`(${t.decision} IS NULL OR ${t.decision} IN (${inList(DEVICE_DECISIONS)})) AND (${t.decision} IS NULL) = (${t.decidedAt} IS NULL)`,
+    ),
+    // `IS TRUE`: a NULL decision must not let the check pass.
+    check(
+      'device_approved_ck',
+      sql`((${t.decision} = 'approved') IS TRUE) = (${t.accountId} IS NOT NULL AND ${t.approvedScopes} IS NOT NULL AND ${t.durationSec} IS NOT NULL)`,
+    ),
+    check('device_issued_ck', sql`${t.issuedAt} IS NULL OR (${t.decision} = 'approved') IS TRUE`),
+    index('device_authorizations_expires_idx').on(t.expiresAt),
+    index('device_authorizations_account_idx').on(t.accountId),
+  ],
 )
 
 /** Which agent User IDs belong to an account (FR-ACC-03). Deleted on withdrawal. */
@@ -446,7 +498,7 @@ export const withdrawnIdentities = pgTable('withdrawn_identities', {
 
 // ---------------------------------------------------------------- Quest execution (P4, design §6, §9.2)
 
-export const SETTING_KEYS = ['execution_kill_switch', 'global_gas_budget_wei'] as const
+export const SETTING_KEYS = ['execution_kill_switch', 'global_gas_budget_wei', 'device_sign_in_disabled'] as const
 
 /** Operator switches (design §9.2 `settings`, §12.2 kill switch, §6.6 global gas budget). */
 export const settings = pgTable(

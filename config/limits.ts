@@ -34,6 +34,13 @@ export const LIMITS = {
   participationsPerAccount: { name: 'participations', limit: 10, windowSec: HOUR },
   /** Balance reads that call Privy or the RPC, per account. Cached answers are not counted (design §18.4). */
   balancesPerAccount: { name: 'balances', limit: 30, windowSec: MINUTE },
+  /** Device sign-in (design §18.7.7). Agents share server addresses, so the per-address limits are loose. */
+  deviceStartPerIp: { name: 'device-start', limit: 60, windowSec: HOUR },
+  devicePollPerIp: { name: 'device-poll', limit: 600, windowSec: MINUTE },
+  /** Wrong user codes on the approval page. Right ones are not counted. */
+  deviceCodeMissPerIp: { name: 'device-code-ip', limit: 10, windowSec: HOUR },
+  deviceCodeMissPerAccount: { name: 'device-code-account', limit: 10, windowSec: HOUR },
+  devicePerConnection: { name: 'connection', limit: 60, windowSec: MINUTE },
   sponsoredPerAccount: { name: 'sponsored', limit: 5, windowSec: DAY },
 } as const satisfies Record<string, RateLimit>
 

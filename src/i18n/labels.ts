@@ -17,8 +17,8 @@ export function delegationLabels(dict: Dictionary): DelegationLabels {
 }
 
 export function errorLabels(dict: Dictionary): ErrorLabels {
-  const { signInFirst, expired, walletNotReady, delegationRequired, rateLimited, failed } = dict.consent
-  return { signInFirst, expired, walletNotReady, delegationRequired, rateLimited, failed }
+  const { signInFirst, expired, walletNotReady, delegationRequired, rateLimited, incomplete, failed } = dict.consent
+  return { signInFirst, expired, walletNotReady, delegationRequired, rateLimited, incomplete, failed }
 }
 
 /** `{name}` in a dictionary string. */
