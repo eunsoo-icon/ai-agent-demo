@@ -74,6 +74,16 @@ jobs:
           doc=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$ORIGIN/.well-known/poppy.json")
           echo "$doc" | grep -q "\"domain\":\"$host\"" || { echo "::error::poppy.json does not name $host"; exit 1; }
           echo "poppy.json ok at $ORIGIN" | tee -a "$GITHUB_STEP_SUMMARY"
-          ver=$(curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$ORIGIN/api/version")
-          echo "$ver" | grep -q "\"version\":\"$GITHUB_REF_NAME\"" || { echo "::error::$ORIGIN/api/version is not $GITHUB_REF_NAME: $ver"; exit 1; }
-          echo "version ok: $ver" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Right after the alias moves, the origin can still answer from the previous deployment.
+          # curl --retry does not cover that (it is a 200), so poll until the new version shows up.
+          for i in $(seq 1 13); do
+            ver=$(curl -fsS --max-time 10 "$ORIGIN/api/version") || ver="request failed"
+            if echo "$ver" | grep -qF "\"version\":\"$GITHUB_REF_NAME\"" && echo "$ver" | grep -qF "\"commit\":\"$GITHUB_SHA\""; then
+              echo "version ok: $ver" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "attempt $i: not $GITHUB_REF_NAME ($GITHUB_SHA) yet: $ver"
+            if [ "$i" -lt 13 ]; then sleep 5; fi
+          done
+          echo "::error::$ORIGIN/api/version is not $GITHUB_REF_NAME ($GITHUB_SHA): $ver"
+          exit 1
