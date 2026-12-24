@@ -22,15 +22,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  tag-on-main:
     runs-on: ubuntu-latest
-    environment: production
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-
       - name: Tag is on main
         run: |
           git fetch --no-tags origin main
@@ -39,15 +37,22 @@ jobs:
             exit 1
           fi
 
+  # Self-check and E2E, in parallel and without secrets.
+  checks:
+    needs: tag-on-main
+    uses: ./.github/workflows/checks.yml
+
+  deploy:
+    needs: checks
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      - name: Self-check
-        run: pnpm typecheck && pnpm lint && pnpm test
 
       - name: Deploy to Vercel production
         env:

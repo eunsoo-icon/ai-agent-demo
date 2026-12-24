@@ -10,6 +10,7 @@ export default defineConfig({
   testMatch: '**/*.spec.ts',
   fullyParallel: false,
   workers: 1,
+  forbidOnly: !!process.env.CI,
   timeout: 90_000,
   reporter: 'list',
   use: { baseURL: E2E_ORIGIN, trace: 'retain-on-failure' },

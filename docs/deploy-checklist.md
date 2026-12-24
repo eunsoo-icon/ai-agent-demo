@@ -46,11 +46,14 @@
 
 ```bash
 git tag -a v0.6.0 -m "P6: 첫 공개 배포"
-git push origin v0.6.0          # Actions → 셀프체크 → Vercel 운영 배포
+git push origin v0.6.0          # Actions → 셀프체크·E2E → Vercel 운영 배포
 ```
 
 1. 태그는 `main` 에 push 된 커밋에 단다. `main` 에 없는 커밋이면 워크플로가 거부한다.
-2. 태그를 달기 전에 로컬에서 `pnpm test:e2e` 를 통과한다(화면·인증을 바꿨을 때). CI 는 Anvil·브라우저가 필요한 E2E 를 돌리지 않는다.
+2. 배포 전에 CI 가 셀프체크와 E2E 를 나란히 돌리고, 하나라도 실패하면 배포하지 않는다(`.github/workflows/checks.yml`).
+   - 배포 없이 검사만 돌릴 때: `gh workflow run checks.yml` (main 에 push 된 코드 기준).
+   - E2E 가 실패하면 실행 화면의 `e2e-traces` 를 받아 `pnpm exec playwright show-trace <파일>` 로 본다. 7일 보관한다.
+   - 화면·인증을 바꿨으면 태그를 달기 전에 로컬에서도 `pnpm test:e2e` 를 통과한다.
 3. **새 마이그레이션이 든 릴리스는 운영 DB 에 먼저 적용하고 태그를 push 한다.** 반대로 하면 새 코드가 아직 없는 컬럼·테이블을 읽는다. 그래서 마이그레이션은 이전 코드와 함께 돌아도 문제없게(추가만) 만든다.
 4. 버전은 `v<major>.<minor>.<patch>` 로 매긴다. 같은 태그를 다시 쓰지 않는다. 고친 배포는 다음 패치 버전으로 낸다.
 5. GitHub Release 는 push 한 태그로 만든다(릴리스 노트용). 배포를 일으키는 것은 태그 push 다.
