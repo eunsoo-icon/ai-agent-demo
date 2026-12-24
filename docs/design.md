@@ -4,7 +4,7 @@
 |---|---|
 | 버전 | v1.1 (2026-12-20) |
 | 상태 | 확정 (2026-12-20). §16.4 질문 Q-01~Q-12 결정 반영 |
-| 기준 문서 | `docs/requirements.md` v1.2 (확정본, 결정 내역 §11) |
+| 기준 문서 | `docs/requirements.md` v2.0 (확정본, 결정 내역 §11). 이 설계서는 그중 단계가 "운영" 인 요구사항과 "지금" 규칙(v1.2 와 같은 범위)만 다룬다. P7~P12 는 단계를 시작할 때 더한다 |
 | 근거 규격 | Poppy 1.0 원문 https://personalagentprotocol.org/docs/1.0/spec (이하 "규격 §n"), Operations 확장 v3 원문 https://personalagentprotocol.org/docs/1.0/extensions/operations (이하 "Ops §n"), 같은 사이트의 가이드 https://personalagentprotocol.org/docs/1.0/guides (비규범, 이하 "가이드: 절 제목") |
 | 지갑 근거 | Privy 문서 https://docs.privy.io , Web3Auth(MetaMask Embedded Wallets) 문서 https://docs.metamask.io/embedded-wallets/ |
 | 대체 문서 | 요구사항 확정 전 설계 초안 v0.1 (2026-12-18). 재료로 쓴 부분과 버린 부분은 §16.2 |
