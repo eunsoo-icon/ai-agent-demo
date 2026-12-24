@@ -1,31 +1,38 @@
 import 'server-only'
 
 import { PrivyClient } from '@privy-io/node'
+import { getAddress } from 'viem'
+
+import { LIMITS } from '../../config/limits'
 
 import { FakeIdentityProvider, PrivyIdentityProvider, type IdentityProvider } from '@/server/auth/identity'
 import { AnvilExecutor } from '@/server/chain/anvilExecutor'
 import { contractsFromEnv } from '@/server/chain/contracts'
 import { PrivyExecutor, type TxExecutor } from '@/server/chain/executor'
 import { RpcChainReader, type ChainReader } from '@/server/chain/reader'
-import { getEnv } from '@/server/config/env'
+import { getEnv, type Env } from '@/server/config/env'
 import { companyIdFromOrigin } from '@/server/config/public'
 import { getDb } from '@/server/db/client'
+import type { WalletApiDeps } from '@/server/api/wallet'
 import type { ConsentDeps } from '@/server/oauth/consent'
 import { PgAccessTokenStore } from '@/server/oauth/tokens'
 import { AgentKeyResolver } from '@/server/poppy/agentKeys'
 import type { PoppyDeps } from '@/server/poppy/request'
 import { safeFetchJson, withTestOverrides } from '@/server/poppy/safeFetch'
 import { DelegationCache } from '@/server/poppy/session'
+import { enforce } from '@/server/ratelimit/limiter'
 import type { CronDeps } from '@/server/ops/cron'
 import type { WebhookDeps } from '@/server/ops/webhook'
 import type { ExecutionDeps } from '@/server/quests/reconcile'
 import { publicKeyOf, watchSignerQuorum, type QuorumExpectation, type QuorumSource } from '@/server/wallet/quorum-watch'
+import { FakeBalanceSource, PrivyBalanceSource, RpcBadgeSource } from '@/server/wallet/balance-sources'
+import { BalanceService, type BalanceSource } from '@/server/wallet/balances'
 import { FakeWalletService, PrivyWalletService, type WalletService } from '@/server/wallet/service'
 
 // Dependencies for route handlers and Server Actions in the running app. Tests build their own
 // (PGlite, in-memory client metadata, fake identity and wallet) and call the same functions.
 
-export type AppDeps = PoppyDeps & ConsentDeps & { publicOrigin: string }
+export type AppDeps = PoppyDeps & ConsentDeps & WalletApiDeps & { publicOrigin: string }
 
 let cached: AppDeps | undefined
 let privy: PrivyClient | undefined
@@ -52,6 +59,24 @@ function walletService(): WalletService {
   return new PrivyWalletService(privyClient(), { signerId: env.PRIVY_SIGNER_ID, policyId: env.PRIVY_POLICY_ID })
 }
 
+function walletBalanceSource(env: Env): BalanceSource {
+  if (env.WALLET_PROVIDER === 'fake') return new FakeBalanceSource(env.ANVIL_RPC_URL)
+  if (!env.PRIVY_APP_ID || !env.PRIVY_APP_SECRET) throw new Error('PRIVY_APP_ID and PRIVY_APP_SECRET are required')
+  return new PrivyBalanceSource({ appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET })
+}
+
+function balanceService(db: AppDeps['db'], now: () => number): BalanceService {
+  const env = getEnv()
+  const badgeRpcUrls = env.ANVIL_RPC_URL ? [env.ANVIL_RPC_URL] : rpcUrls(env)
+  return new BalanceService({
+    sources: [walletBalanceSource(env), new RpcBadgeSource(badgeRpcUrls, env.BADGE_CONTRACT_ADDRESS)],
+    now,
+    limit: (accountId) => enforce(db, LIMITS.balancesPerAccount, accountId, now()),
+  })
+}
+
+const rpcUrls = (env: Env) => [env.RPC_URL, ...(env.RPC_URL_FALLBACK ? [env.RPC_URL_FALLBACK] : [])]
+
 export function appDeps(): AppDeps {
   if (cached) return cached
   const env = getEnv()
@@ -67,6 +92,8 @@ export function appDeps(): AppDeps {
     tokens: new PgAccessTokenStore(db),
     identity: identityProvider(),
     wallets: walletService(),
+    balances: balanceService(db, now),
+    badgeAddress: env.BADGE_CONTRACT_ADDRESS ? getAddress(env.BADGE_CONTRACT_ADDRESS) : null,
     hmacKeys: env.IDENTITY_HMAC_KEYS,
     now,
   }
@@ -105,7 +132,7 @@ function executorAndChain(): { executor: TxExecutor; chain: ChainReader } {
       appSecret: env.PRIVY_APP_SECRET,
       authorizationPrivateKey: env.PRIVY_AUTHORIZATION_PRIVATE_KEY,
     }),
-    chain: new RpcChainReader([env.RPC_URL, ...(env.RPC_URL_FALLBACK ? [env.RPC_URL_FALLBACK] : [])]),
+    chain: new RpcChainReader(rpcUrls(env)),
   }
 }
 

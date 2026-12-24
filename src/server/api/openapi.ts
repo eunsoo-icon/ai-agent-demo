@@ -2,6 +2,8 @@ import 'server-only'
 
 import { z } from 'zod'
 
+import { CHAINS } from '../../../config/chains'
+
 import { ERROR_STATUS } from '@/server/http/errors'
 import { SCOPE_DESCRIPTIONS } from '@/server/oauth/scopes'
 import { LeaderboardSchema, PointsHistorySchema } from '@/server/points/service'
@@ -9,11 +11,13 @@ import { ParticipationListSchema, ParticipationSchema } from '@/server/quests/pa
 import { QuestSchema } from '@/server/quests/service'
 
 import { MeSchema, SetReferrerSchema } from './me'
+import { WalletBalancesSchema } from './wallet'
 
 // OpenAPI 3.1 for the agent API, generated from the same zod schemas the handlers use
 // (FR-INT-03; design §10.1). English only (D-02). P3 adds the oauth2 security scheme, whose scope
 // texts are the poppy.json auth.scopes texts (spec §4.7), and the account endpoint. P4 adds joining a
-// quest and reading participations. P5 adds point history, setting a referrer and the leaderboard.
+// quest and reading participations. P5 adds point history, setting a referrer and the leaderboard. P7
+// adds wallet balances.
 
 const QuestListSchema = z.object({ quests: z.array(QuestSchema) })
 
@@ -36,6 +40,7 @@ function components() {
   registry.add(PointsHistorySchema, { id: 'PointsHistory' })
   registry.add(SetReferrerSchema, { id: 'SetReferrer' })
   registry.add(LeaderboardSchema, { id: 'Leaderboard' })
+  registry.add(WalletBalancesSchema, { id: 'WalletBalances' })
   const { schemas } = z.toJSONSchema(registry, { uri: (id) => `#/components/schemas/${id}` }) as {
     schemas: Record<string, Record<string, unknown>>
   }
@@ -77,7 +82,7 @@ export function buildOpenApi(publicOrigin: string) {
     openapi: '3.1.0',
     info: {
       title: 'agent-quest API',
-      version: '1.0.0-p5',
+      version: '1.0.0-p7',
       description: [
         'Testnet quests a personal agent can do for its user. Rewards are points for a leaderboard; points have no cash value.',
         '',
@@ -244,6 +249,39 @@ export function buildOpenApi(publicOrigin: string) {
             '404': errorResponse('`referral_code_not_found`.'),
             '409': errorResponse('`referral_not_allowed`: already referred, too late, own code, or a rejoined account.'),
             ...commonErrors,
+          },
+        },
+      },
+      '/wallet/balances': {
+        get: {
+          operationId: 'getWalletBalances',
+          summary: 'My wallet balances',
+          description: [
+            'Balances of the signed-in User\'s agent-quest wallet on the supported networks: native coins, listed tokens and the agent-quest badge.',
+            'Networks with `testnet: true` are test networks, and their assets have no monetary value.',
+            'An asset that could not be read is listed in `unavailable`, not shown as zero. Read only: nothing here moves assets.',
+          ].join(' '),
+          parameters: [
+            {
+              name: 'chain',
+              in: 'query',
+              required: false,
+              description: 'Chain key. Repeat it for several chains. All supported chains when left out.',
+              schema: { type: 'array', items: { type: 'string', enum: CHAINS.map((c) => c.key) } },
+              style: 'form',
+              explode: true,
+            },
+            ...poppyHeaders,
+          ],
+          security: requiredScope('wallet:read'),
+          responses: {
+            '200': { description: 'The balances.', content: { 'application/json': { schema: ref('WalletBalances') } } },
+            ...authErrors,
+            ...commonErrors,
+            '503': {
+              ...errorResponse('`temporarily_unavailable`: no balance could be read. Try again after `Retry-After`.'),
+              headers: { 'Retry-After': { schema: { type: 'integer', minimum: 1 } } },
+            },
           },
         },
       },

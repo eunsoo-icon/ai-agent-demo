@@ -2,7 +2,7 @@
 // One source for poppy.json auth.scopes/scope_hints, both OAuth metadata documents, OpenAPI and the
 // consent page. Agents read the English descriptions; the consent page uses the dictionaries.
 
-export const SCOPES = ['quests:read', 'quests:execute', 'profile:read', 'profile:write'] as const
+export const SCOPES = ['quests:read', 'quests:execute', 'profile:read', 'profile:write', 'wallet:read'] as const
 export type Scope = (typeof SCOPES)[number]
 
 export interface ScopeHint {
@@ -19,6 +19,8 @@ export const SCOPE_DESCRIPTIONS: Record<Scope, string> = {
     'See your wallet address, point balance, point history, and your referral code and prompt. Needed to report points or share a referral.',
   'profile:write':
     "Apply a friend's referral code to your new account. Only possible shortly after sign-up, once. Not needed for anything else.",
+  'wallet:read':
+    'See the balances of your agent-quest wallet on the supported networks. Needed to tell you what is in your wallet. Cannot move anything.',
 }
 
 export const SCOPE_HINTS: Record<Scope, ScopeHint> = {
@@ -26,6 +28,7 @@ export const SCOPE_HINTS: Record<Scope, ScopeHint> = {
   'quests:execute': { changes: 'irreversible', personal_data: false },
   'profile:read': { changes: 'none', personal_data: true },
   'profile:write': { changes: 'irreversible', personal_data: false },
+  'wallet:read': { changes: 'none', personal_data: true },
 }
 
 export function isScope(s: string): s is Scope {

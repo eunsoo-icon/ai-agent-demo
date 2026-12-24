@@ -12,6 +12,7 @@ import { createLogger } from '@/server/log'
 import { enforce } from '@/server/ratelimit/limiter'
 import { isKillSwitchOn } from '@/server/settings/settings'
 
+import { explorerTxUrl, QUEST_CHAIN } from '../../../config/chains'
 import { LIMITS } from '../../../config/limits'
 
 import {
@@ -70,8 +71,6 @@ export const ParticipationListSchema = z
   .object({ participations: z.array(ParticipationSchema), next_cursor: z.string().nullable() })
   .meta({ id: 'ParticipationList' })
 
-const EXPLORER = 'https://sepolia.basescan.org/tx/'
-
 export function toParticipationDto(p: Participation): ParticipationDto {
   const open = p.status === 'requested' || p.status === 'submitted'
   const updated = [p.createdAt, p.submittedAt, p.confirmedAt, p.failedAt].filter((d): d is Date => d !== null)
@@ -83,7 +82,7 @@ export function toParticipationDto(p: Participation): ParticipationDto {
     reward_points: p.rewardPoints,
     points_awarded: p.status === 'confirmed' ? p.rewardPoints : 0,
     tx_hash: p.txHash,
-    explorer_url: p.txHash ? EXPLORER + p.txHash : null,
+    explorer_url: p.txHash ? explorerTxUrl(QUEST_CHAIN, p.txHash) : null,
     failure:
       p.status === 'failed' && p.failureCode
         ? { code: p.failureCode, message: FAILURE_MESSAGES[p.failureCode], retryable: isRetryable(p) }

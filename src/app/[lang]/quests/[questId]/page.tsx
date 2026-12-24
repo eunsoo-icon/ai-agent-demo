@@ -4,6 +4,8 @@ import { notFound } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
 
+import { explorerTxUrl, QUEST_CHAIN } from '../../../../../config/chains'
+
 import { JoinButton } from '@/components/quests/JoinButton'
 import { getDictionary } from '@/i18n/dictionary'
 import { fill } from '@/i18n/labels'
@@ -83,7 +85,7 @@ async function Quest({ params }: { params: PageProps<'/[lang]/quests/[questId]'>
       {q.kind === 'signup' && <p className="mt-4 text-sm">{dict.questPage.signupHow}</p>}
       {p?.txHash && (
         <p className="mt-4 text-sm">
-          <a href={`https://sepolia.basescan.org/tx/${p.txHash}`} target="_blank" rel="noreferrer" className="underline" data-tx-hash={p.txHash}>
+          <a href={explorerTxUrl(QUEST_CHAIN, p.txHash)} target="_blank" rel="noreferrer" className="underline" data-tx-hash={p.txHash}>
             {dict.quests.tx}
           </a>
         </p>

@@ -124,5 +124,6 @@ test('settings: withdrawal needs the confirmation word, then rejoining gives no 
   await page.getByRole('button', { name: ko.signup.create, exact: true }).click()
   await expect(page).toHaveURL(/\/ko\/me/)
   await expect(page.getByText(ko.history.empty)).toBeVisible()
-  await expect(page.getByText('0', { exact: true })).toBeVisible()
+  // Next to its label: zero balances are on the page too.
+  await expect(page.getByText(ko.me.points, { exact: true }).locator('+ dd')).toHaveText('0')
 })

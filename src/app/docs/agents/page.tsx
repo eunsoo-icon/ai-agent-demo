@@ -66,6 +66,12 @@ export default function AgentDocs() {
           <code className={code}>GET /api/v1/me</code> and <code className={code}>GET /api/v1/me/points</code> show the balance and
           history to report back.
         </li>
+        <li>
+          <code className={code}>GET /api/v1/wallet/balances</code> (scope <code className={code}>wallet:read</code>) shows what is in
+          the wallet on each supported network. Assets under <code className={code}>unavailable</code> could not be read; do not
+          report them as zero. If your token was issued without this scope you get 403{' '}
+          <code className={code}>insufficient_scope</code>: sign in again asking for every scope you still need.
+        </li>
       </ol>
 
       <h2 className="mt-8 text-xl font-semibold">4. Referrals</h2>

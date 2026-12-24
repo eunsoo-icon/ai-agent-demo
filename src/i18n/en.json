@@ -37,7 +37,8 @@
     "quests:read": "See your quest progress and the results of quests you joined, including transaction links.",
     "quests:execute": "Join quests for you. It sends a fixed testnet transaction from your agent-quest wallet for each quest; the service pays the gas. A sent transaction cannot be undone.",
     "profile:read": "See your wallet address, point balance and history, and your referral code.",
-    "profile:write": "Apply a friend's referral code to your account, once, right after sign-up."
+    "profile:write": "Apply a friend's referral code to your account, once, right after sign-up.",
+    "wallet:read": "See the balances of your agent-quest wallet on the supported networks. It cannot move anything."
   },
   "consent": {
     "title": "{name} wants to connect to your agent-quest account",
@@ -74,7 +75,12 @@
   },
   "me": {
     "title": "My account",
-    "wallet": "Wallet address (Base Sepolia)",
+    "wallet": "Wallet address",
+    "balances": "Wallet balances",
+    "testnet": "testnet",
+    "balancesNote": "Testnet assets have no monetary value.",
+    "balanceUnavailable": "cannot be loaded right now",
+    "balancesAt": "Read at (KST)",
     "points": "Points",
     "pointsNote": "Points are for the leaderboard only and have no cash value.",
     "agents": "Connected agents",

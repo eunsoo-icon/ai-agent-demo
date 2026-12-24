@@ -3,8 +3,9 @@ import 'server-only'
 import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
+import { QUEST_CHAIN } from '../../../config/chains'
+
 import { findAccount } from '@/server/accounts/service'
-import { BASE_SEPOLIA_CHAIN_ID } from '@/server/config/env'
 import type { Db } from '@/server/db/client'
 import { pointsLedger } from '@/server/db/schema'
 import { ApiError } from '@/server/http/errors'
@@ -49,7 +50,7 @@ export async function handleMe(request: Request, deps: PoppyDeps): Promise<Respo
   if (!account) throw new ApiError('invalid_token', 'the access token is expired, revoked, or invalid')
   const body: z.infer<typeof MeSchema> = {
     wallet_address: account.walletAddress,
-    chain: { id: BASE_SEPOLIA_CHAIN_ID, name: 'Base Sepolia' },
+    chain: { id: QUEST_CHAIN.chainId, name: QUEST_CHAIN.name },
     points_balance: await pointsBalance(deps.db, account.subjectId),
     referral: {
       code: account.referralCode,

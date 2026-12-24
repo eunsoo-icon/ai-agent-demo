@@ -37,7 +37,8 @@
     "quests:read": "내 퀘스트 진행 상태와 참여 결과(트랜잭션 링크 포함)를 봅니다.",
     "quests:execute": "나 대신 퀘스트에 참여합니다. 퀘스트마다 정해진 테스트넷 트랜잭션을 내 agent-quest 지갑으로 보내고, 가스비는 서비스가 냅니다. 보낸 트랜잭션은 되돌릴 수 없습니다.",
     "profile:read": "지갑 주소, 포인트 잔액과 이력, 내 추천 코드를 봅니다.",
-    "profile:write": "가입 직후 한 번, 친구의 추천 코드를 내 계정에 적용합니다."
+    "profile:write": "가입 직후 한 번, 친구의 추천 코드를 내 계정에 적용합니다.",
+    "wallet:read": "지원하는 네트워크에 있는 내 agent-quest 지갑의 잔고를 봅니다. 자산을 옮길 수는 없습니다."
   },
   "consent": {
     "title": "{name} 이(가) agent-quest 계정에 연결하려고 합니다",
@@ -74,7 +75,12 @@
   },
   "me": {
     "title": "내 정보",
-    "wallet": "지갑 주소 (Base Sepolia)",
+    "wallet": "지갑 주소",
+    "balances": "지갑 잔고",
+    "testnet": "테스트넷",
+    "balancesNote": "테스트넷 자산에는 금전 가치가 없습니다.",
+    "balanceUnavailable": "지금 불러올 수 없음",
+    "balancesAt": "조회 시각 (KST)",
     "points": "포인트",
     "pointsNote": "포인트는 순위 표시용이며 금전 가치가 없습니다.",
     "agents": "연결된 에이전트",

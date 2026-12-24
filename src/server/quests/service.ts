@@ -3,7 +3,8 @@ import 'server-only'
 import { and, asc, eq, inArray, ne } from 'drizzle-orm'
 import { z } from 'zod'
 
-import { BASE_SEPOLIA_CHAIN_ID } from '@/server/config/env'
+import { QUEST_CHAIN } from '../../../config/chains'
+
 import type { Db } from '@/server/db/client'
 import { accounts, PARTICIPATION_STATUSES, participations, quests, referrals } from '@/server/db/schema'
 import { ApiError } from '@/server/http/errors'
@@ -49,7 +50,7 @@ export const QuestSchema = z
 
 export type QuestDto = z.infer<typeof QuestSchema>
 
-const CHAIN = { id: BASE_SEPOLIA_CHAIN_ID, name: 'Base Sepolia' }
+const CHAIN = { id: QUEST_CHAIN.chainId, name: QUEST_CHAIN.name }
 
 type QuestRow = typeof quests.$inferSelect
 

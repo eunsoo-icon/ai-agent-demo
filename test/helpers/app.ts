@@ -1,3 +1,4 @@
+import { LIMITS } from '../../config/limits'
 import type { QuestDefinition } from '../../config/quests'
 
 import { handleLeaderboard } from '@/server/api/leaderboard'
@@ -5,6 +6,7 @@ import { handleMe, handleMyPoints, handleSetReferrer } from '@/server/api/me'
 import { handleGetParticipation, handleJoinQuest, handleListMyParticipations } from '@/server/api/participations'
 import { buildOpenApi } from '@/server/api/openapi'
 import { handleGetQuest, handleListQuests } from '@/server/api/quests'
+import { handleWalletBalances } from '@/server/api/wallet'
 import { FakeIdentityProvider } from '@/server/auth/identity'
 import { handleCreateWebSession, handleDeleteWebSession } from '@/server/auth/sessionRoute'
 import { createWebSession, readWebSession, type WebSession } from '@/server/auth/webSession'
@@ -21,10 +23,13 @@ import { DelegationCache } from '@/server/poppy/session'
 import { handleCron } from '@/server/ops/cron'
 import { handlePrivyWebhook } from '@/server/ops/webhook'
 import { syncQuests } from '@/server/quests/sync'
+import { enforce } from '@/server/ratelimit/limiter'
+import { BalanceService } from '@/server/wallet/balances'
 import { FakeWalletService } from '@/server/wallet/service'
 
 import type { FakeAgent } from '../fake-agent/agent'
 
+import { badgeSource, walletSource, type ScriptedBalanceSource } from './balances'
 import { FakeChain, FakeExecutor, TEST_CONTRACTS } from './chain'
 import { createTestDb, type TestDb } from './db'
 
@@ -39,6 +44,8 @@ export interface TestApp {
   deps: ExecutionAppDeps
   executor: FakeExecutor
   chain: FakeChain
+  /** Balance sources: the wallet provider and the badge read. */
+  balanceSources: { wallet: ScriptedBalanceSource; badge: ScriptedBalanceSource }
   /** Times onSignerRefused ran. */
   signerRefusals: () => number
   testDb: TestDb
@@ -67,6 +74,7 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
   const chain = new FakeChain()
   const executor = new FakeExecutor(chain)
   let refusals = 0
+  const balanceSources = { wallet: walletSource(), badge: badgeSource() }
   const deps: ExecutionAppDeps = {
     db: testDb.db,
     publicOrigin: origin,
@@ -76,6 +84,12 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
     tokens: new PgAccessTokenStore(testDb.db),
     identity: new FakeIdentityProvider(),
     wallets: new FakeWalletService(),
+    balances: new BalanceService({
+      sources: [balanceSources.wallet, balanceSources.badge],
+      now: clock,
+      limit: (accountId) => enforce(testDb.db, LIMITS.balancesPerAccount, accountId, clock()),
+    }),
+    badgeAddress: TEST_CONTRACTS.badge,
     hmacKeys: TEST_HMAC_KEYS,
     now: clock,
     executor,
@@ -99,6 +113,7 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
   const me = withErrors((r: Request) => handleMe(r, deps), { resourceMetadataUrl })
   const myPoints = withErrors((r: Request) => handleMyPoints(r, deps), { resourceMetadataUrl })
   const setReferrer = withErrors((r: Request) => handleSetReferrer(r, deps), { resourceMetadataUrl })
+  const balances = withErrors((r: Request) => handleWalletBalances(r, deps), { resourceMetadataUrl })
   const board = withErrors((r: Request) => handleLeaderboard(r, deps), { resourceMetadataUrl })
   const join = withErrors((r: Request, id: string) => handleJoinQuest(r, deps, id), { resourceMetadataUrl })
   const participation = withErrors((r: Request, id: string) => handleGetParticipation(r, deps, id), { resourceMetadataUrl })
@@ -122,6 +137,7 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
     if (path === '/api/v1/me') return me(request)
     if (path === '/api/v1/me/points' && method === 'GET') return myPoints(request)
     if (path === '/api/v1/me/referrer' && method === 'PUT') return setReferrer(request)
+    if (path === '/api/v1/wallet/balances' && method === 'GET') return balances(request)
     if (path === '/api/v1/leaderboard' && method === 'GET') return board(request)
     if (path === '/api/v1/me/participations' && method === 'GET') return myParticipations(request)
     if (path === '/api/webhooks/privy' && method === 'POST') return webhook(request)
@@ -150,6 +166,7 @@ export async function createTestApp(fetchJson: FetchJson, opts: TestAppOptions =
     deps,
     executor,
     chain,
+    balanceSources,
     signerRefusals: () => refusals,
     testDb,
     fetch,

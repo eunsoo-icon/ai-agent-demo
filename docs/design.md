@@ -4,7 +4,7 @@
 |---|---|
 | 버전 | v1.1 (2026-12-20) |
 | 상태 | 확정 (2026-12-20). §16.4 질문 Q-01~Q-12 결정 반영 |
-| 기준 문서 | `docs/requirements.md` v2.0 (확정본, 결정 내역 §11). 이 설계서는 그중 단계가 "운영" 인 요구사항과 "지금" 규칙(v1.2 와 같은 범위)만 다룬다. P7~P12 는 단계를 시작할 때 더한다 |
+| 기준 문서 | `docs/requirements.md` v2.0 (확정본, 결정 내역 §11). 이 설계서는 그중 단계가 "운영" 인 요구사항과 "지금" 규칙(v1.2 와 같은 범위)만 다룬다. P7~P12 는 단계를 시작할 때 더한다. **v2 전체 구조는 §17, P7 상세는 §18 에 있다(잔고 조회 구현됨, 배포 전)** |
 | 근거 규격 | Poppy 1.0 원문 https://personalagentprotocol.org/docs/1.0/spec (이하 "규격 §n"), Operations 확장 v3 원문 https://personalagentprotocol.org/docs/1.0/extensions/operations (이하 "Ops §n"), 같은 사이트의 가이드 https://personalagentprotocol.org/docs/1.0/guides (비규범, 이하 "가이드: 절 제목") |
 | 지갑 근거 | Privy 문서 https://docs.privy.io , Web3Auth(MetaMask Embedded Wallets) 문서 https://docs.metamask.io/embedded-wallets/ |
 | 대체 문서 | 요구사항 확정 전 설계 초안 v0.1 (2026-12-18). 재료로 쓴 부분과 버린 부분은 §16.2 |
@@ -112,6 +112,8 @@
 | SC-02 가짜 에이전트 자동 테스트 | §13.2, §13.4 |
 | SC-03 보안 요구사항별 테스트 | §11.1, §13.4 |
 | SC-04 추천 가입 1명 이상 | §13.4, §12.3 |
+| P7: FR-WAL-06, FR-WAL-07, FR-INT-12, FR-INT-14, NFR-OPS-03, SC-05 | §18 (잔고 조회 구현됨, FR-INT-14 는 시험 중) |
+| P8~P12 의 요구사항 | §17.8 (구조만, 상세는 단계별) |
 | C-01 Privy 또는 Web3Auth | §5.1 |
 | C-02 Google 로그인 | §4.1 |
 | C-03 1인, 비용 최소 | §2.2, §12.6 |
@@ -296,13 +298,15 @@ agent-quest/
       "quests:read": "See your quest progress and the results of quests you joined, including transaction links. Needed to check whether a quest finished.",
       "quests:execute": "Join quests for you. The service sends a fixed testnet transaction from your agent-quest wallet for each quest, with gas paid by the service. Needed to join any on-chain quest. A sent transaction cannot be undone.",
       "profile:read": "See your wallet address, point balance, point history, and your referral code and prompt. Needed to report points or share a referral.",
-      "profile:write": "Apply a friend's referral code to your new account. Only possible shortly after sign-up, once. Not needed for anything else."
+      "profile:write": "Apply a friend's referral code to your new account. Only possible shortly after sign-up, once. Not needed for anything else.",
+      "wallet:read": "See the balances of your agent-quest wallet on the supported networks. Needed to tell you what is in your wallet. Cannot move anything."
     },
     "scope_hints": {
       "quests:read": { "changes": "none", "personal_data": false },
       "quests:execute": { "changes": "irreversible", "personal_data": false },
       "profile:read": { "changes": "none", "personal_data": true },
-      "profile:write": { "changes": "irreversible", "personal_data": false }
+      "profile:write": { "changes": "irreversible", "personal_data": false },
+      "wallet:read": { "changes": "none", "personal_data": true }
     }
   },
   "apis": [
@@ -327,7 +331,7 @@ agent-quest/
 {
   "resource": "https://quest.example",
   "authorization_servers": ["https://quest.example"],
-  "scopes_supported": ["quests:read", "quests:execute", "profile:read", "profile:write"]
+  "scopes_supported": ["quests:read", "quests:execute", "profile:read", "profile:write", "wallet:read"]
 }
 ```
 
@@ -346,7 +350,7 @@ agent-quest/
   "token_endpoint_auth_signing_alg_values_supported": ["ES256", "PS384"],
   "revocation_endpoint_auth_methods_supported": ["private_key_jwt"],
   "revocation_endpoint_auth_signing_alg_values_supported": ["ES256", "PS384"],
-  "scopes_supported": ["quests:read", "quests:execute", "profile:read", "profile:write"],
+  "scopes_supported": ["quests:read", "quests:execute", "profile:read", "profile:write", "wallet:read"],
   "protected_resources": ["https://quest.example"],
   "authorization_response_iss_parameter_supported": true,
   "client_id_metadata_document_supported": true
@@ -447,6 +451,7 @@ Direct Sign-In 만 제공한다 (규격 §4.2). 이전 초안 §4.3 을 재료�
 | `quests:execute` | 퀘스트 참여 요청 (온체인 실행 트리거) | irreversible | false |
 | `profile:read` | 지갑 주소, 포인트 잔액·이력, 내 추천 코드·프롬프트 | none | true |
 | `profile:write` | 가입 직후 추천 코드 1회 적용 | irreversible | false |
+| `wallet:read` | 지원 체인의 지갑 잔고 (P7, §18.5) | none | true |
 
 - 이전 초안의 `quests:join` 을 `quests:execute` 로 바꿨다. "되돌릴 수 없는 실행" 이라는 뜻이 이름에 드러나게 했다. FR-INT-05 의 "온체인 실행은 별도 범위" 를 만족한다.
 - 퀘스트 목록(`GET /quests`)과 리더보드는 scope 없이 쓸 수 있다 (FR-QST-01).
@@ -1044,7 +1049,7 @@ sequenceDiagram
 | `/{lang}` | 홈: 서비스 소개, 퀘스트 목록, 에이전트에게 줄 시작 프롬프트 | 불필요 | 데모·테스트넷 고지 (C-05) |
 | `/{lang}/quests/{id}` | 퀘스트 상세, 참여 버튼, 내 상태 | 참여 시 필요 | |
 | `/{lang}/login` | Privy Google 로그인 | — | 가입이면 위임 동의 포함 |
-| `/{lang}/me` | 내 포인트, 참여 이력(상태·tx 링크), 지갑 주소, 추천 코드·프롬프트 | 필요 | UC-03 |
+| `/{lang}/me` | 내 포인트, 참여 이력(상태·tx 링크), 지갑 주소, 지갑 잔고(§18.6), 추천 코드·프롬프트 | 필요 | UC-03 |
 | `/{lang}/me/agents` | 연결된 에이전트 목록, 연결 끊기 | 필요 | FR-ACC-04 |
 | `/{lang}/me/settings` | 지갑 내보내기, 탈퇴 | 필요 | FR-WAL-05, FR-ACC-05 |
 | `/{lang}/leaderboard` | 리더보드 | 불필요 | |
@@ -1475,6 +1480,7 @@ OpenAPI 에는 `securitySchemes.poppyOAuth`(type `oauth2`, `authorizationCode` f
 | GET | `/me` | `profile:read` | 지갑 주소, 포인트 잔액, 추천 코드·링크·프롬프트, 추천 적용 여부 | FR-RWD-02, FR-REF-01 |
 | GET | `/me/points` | `profile:read` | 원장 이력 (최신순 20건, 커서) | FR-RWD-02 |
 | PUT | `/me/referrer` | `profile:write` | 추천 코드 적용 (1회) | FR-REF-02 |
+| GET | `/wallet/balances` | `wallet:read` | 지원 체인의 지갑 잔고 (`?chain=`, §18.3) | FR-WAL-06 |
 | GET | `/leaderboard` | 없음 | 상위 100 (+ 내 순위) | FR-RWD-03 |
 | GET | `/openapi.json` | 없음 | 명세 | FR-INT-03 |
 
@@ -1632,6 +1638,7 @@ T-03-a 는 git 이 커밋할 파일(추적 파일과 무시되지 않은 새 파
 | 계정 API 호출 | account | 120 회/분 | 429 |
 | 퀘스트 참여 요청 | account | 10 회/시간 | 429 |
 | 스폰서 실행 | account | 5 회/일 | 429 `rate_limited` (예산 소진의 409 `gas_budget_exhausted` 와 구분) |
+| 잔고 조회 (외부를 부를 때만, §18.4) | account | 30 회/분 | 429. 웹 화면은 "지금 불러올 수 없음" |
 | 인가 요청 생성 | IP | 30 회/시간 | 오류 페이지 |
 | 토큰 엔드포인트 | client_id | 60 회/분 | 429 |
 | 신규 계정 | IP | 3 개/일 | 동의 화면에서 안내 |
@@ -1956,6 +1963,7 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | **P4 퀘스트 실행** | 템플릿, 실행기, 상태 기계, 4중 확인 경로(대기, 웹훅, 지연, cron), 보상 한도, 가스 예산·자동 중지, signer quorum 감시(§12.5), 원장 기록, 웹 참여 버튼 | SC-02 레벨 2 전체 흐름 통과(Anvil + Fake Wallet). 실연동 1회 성공. T-01 전부, T-02-a~c 통과 | P1 컨트랙트, P3 | **SC-02**, SC-03 |
 | **P5 웹 완성·추천·탈퇴** | 화면 전체(ko/en), 추천 코드·프롬프트·3경로 귀속·보상, 리더보드, 설정(내보내기, 탈퇴), 브라우저 에이전트 E2E, 운영 스크립트(ops:report, points:adjust, quests:sync) | 모든 Must FR 구현. §11.1 의 T-01~T-06 전부 통과 | P4 | **SC-03** |
 | **P6 공개 배포와 실사용** | Vercel 배포, env 등록, cron, Privy 웹훅 URL 등록과 실수신 확인(U-07, P1 에서 이관), 가짜 에이전트 레벨 3 게시·실행(생략, §13.2), 피클·Muse 실사용 테스트, 추천 확산 | SC-01 기록 완료, SC-04 1명 이상. 선택: `/poppy/tasks`·feedback(FR-INT-07), skill_index, MCP(FR-INT-09), 브라우저 결합(규격 §6) | P5 | **SC-01, SC-04** |
+| **P7 잔고 조회** (잔고 조회 구현됨, 운영 확인 전) | §18: 체인 설정, 잔고 API·화면, `wallet:read`. Poppy 미지원 에이전트의 입구는 device flow 시험 뒤 | §18.8 | P6 | SC-05 |
 
 FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다. 우선순위가 Could 라서 표에서는 P6 에 두었다.
 
@@ -2182,3 +2190,367 @@ Q-02 만 기본안과 다르게 정했고, 나머지는 기본안대로다. 요�
 | Q-11 | 탈퇴한 사용자의 포인트를 리더보드에서 뺄까, "탈퇴한 사용자" 로 남길까? | FR-RWD-01, FR-RWD-03 | 리더보드에서 뺀다. 원장 행은 그대로 둔다 | §4.4 |
 | Q-12 | 웹 화면에서 사용자가 탈퇴 없이 서버 서명 위임만 끄는 기능이 필요한가? | FR-WAL-02, FR-WAL-05 | MVP 범위 밖 (Could) | — |
 | Q-13 | signer 키 하나가 quorum 을 통제하므로 키 유출 시 quorum 탈취가 가능하다(P1 발견). 어떻게 대응할까? | NFR-SEC-02, NFR-SEC-03 | 감시로 대응: cron 과 실행 중 401 에서 quorum 을 대조하고, 다르면 긴급 중지 (2026-12-20 사용자 결정) | §12.5, §6.5 |
+
+---
+
+## 17. v2 전체 구조 (P7~P12)
+
+> **상태: 구현 전 (2026-12-24).** P8 에서 행동 기록 테이블을 먼저 만드는 것(§17.5)과 A2-02·A2-06 을 P8 설계 전에 시험하는 것(§17.7)은 사용자가 확정했다. 여러 단계가 함께 쓰는 구조만 여기서 정한다. 각 단계의 API 필드, 화면, 테스트는 그 단계를 시작할 때 별도 절에 쓴다(P7 은 §18). 단계 설계가 이 절과 어긋나면 이 절을 먼저 고친다.
+
+### 17.1 나누는 기준
+
+| 지금 정한다 | 단계에서 정한다 |
+|---|---|
+| 나중에 바꾸면 DB 이전이나 API 변경이 생기는 것: 식별자, 행동 기록 모델, 상태, 실행 순서, 권한 경계 | 필드 이름, 화면, 한도 수치, 어댑터 세부 |
+| 여러 단계가 같이 지켜야 하는 안전 규칙 | 아직 확인하지 못한 가정(A2-xx)에 달린 것 |
+
+P10~P12 의 상세까지 지금 쓰지 않는 이유는 A2-02(정책의 calldata 조건), A2-03(에이전트의 Operations 지원), A2-06(브라우저 서명)의 결과에 따라 설계가 달라지기 때문이다.
+
+### 17.2 구성
+
+```mermaid
+flowchart TB
+  subgraph IN["입구"]
+    PO[Poppy API<br/>운영]
+    DV[device flow 또는 API 키<br/>P7]
+    MC[MCP<br/>P10]
+    WB[웹<br/>운영]
+  end
+  IN --> CL["호출자 확인<br/>계정 · scope · 경로"]
+  CL --> RD[조회 서비스<br/>잔고 P7 · 이력 P9 · 허가 P11]
+  CL --> AC[행동 서비스<br/>P8~]
+  CFG[(체인 · 토큰 · 어댑터 설정)] --> RD
+  CFG --> AC
+  AC --> SG["서명 경로<br/>서버 위임: 1·2등급<br/>사용자 브라우저: 3등급"]
+  SG --> CH[(체인)]
+  CH --> TR[추적]
+  CH --> QT[퀘스트 조건 판정<br/>P8]
+  TR --> REC[(행동 기록)]
+  QT --> LG[(포인트 원장)]
+```
+
+행동 서비스와 퀘스트는 서로 직접 부르지 않는다. 퀘스트는 체인만 본다. 그래서 외부에서 한 거래도 같은 규칙으로 인정되고(UC-11), 행동 유형을 더해도 퀘스트 코드는 바뀌지 않는다.
+
+### 17.3 공통 결정
+
+| ID | 결정 | 이유 | 처음 쓰는 단계 |
+|---|---|---|---|
+| V-01 | **체인은 문자열 키로 식별하고**(`base-sepolia`), 체인마다 **네트워크 타입**(`networkType`: `evm`, 나중에 `solana` 등)을 둔다. EVM chain id 는 타입이 `evm` 인 체인에만 있다 | 체인 간 swap 의 도착지와 주소록은 Solana 같은 비 EVM 도 다룬다(FR-WAL-13·15). 거기에는 EVM chain id 가 없다. 주소 형식 검사, 서명·전송 방식, 쓸 지갑은 체인이 아니라 네트워크 타입이 정한다 | P7 |
+| V-02 | **토큰 목록은 하나**로 두고 `(체인 키, 기호)` 로 식별한다. 같은 체인에서 기호는 겹칠 수 없다(`USDC` 와 `USDC.e`). 조회 가능과 거래 가능은 별도 표시다 | 잔고, 전송, 스왑이 같은 목록을 쓴다. API 는 기호만 받고 주소는 받지 않는다(UC-10). 목록에 보인다고 거래가 허용되면 안 된다 | P7 |
+| V-03 | **지갑 API 는 `/api/v1/wallet/` 아래**에 둔다: `balances`, `actions/{id}`, `swaps`, `swaps/quote`, `transfers`, `allowances` | 요구사항 UC-10 의 경로와 같다 | P7 |
+| V-04 | 인증 방식이 달라도 서비스 함수는 같은 **호출자 정보**(계정, client, scope, 경로 `poppy`·`token`·`mcp`·`web`)를 받는다. 경로별 최대 등급은 한 곳에서 정한다 | 입구가 네 개가 된다. 핸들러마다 검사하면 빠뜨리기 쉽다. device flow·API 키로는 3등급을 요청할 수 없다(D-29) | P7 |
+| V-05 | **행동 하나에 거래 여러 개**. 행동과 거래를 다른 테이블에 둔다 | swap 은 `approve` + 스왑이고, 체인 간 swap 은 출발·도착 두 체인이다 | P8 |
+| V-06 | **실행 기록을 참여(`participations`)에서 떼어 내는 일은 P8 에서 한다** | §17.5 | P8 |
+| V-07 | 서버 위임 서명과 사용자 서명은 **함수와 타입을 나눈다**. 위임 서명은 지금처럼 `value = 0`, 허용 컨트랙트만 받는다 | 3등급 거래가 실수로 서버 서명에 들어가는 것을 컴파일 단계에서 막는다 | P10 |
+| V-08 | 한도, 킬스위치, 허용 목록 검사는 **서명 직전에 다시** 한다 | 견적과 승인 사이에 상태가 바뀔 수 있다(FR-OPS-05 ②) | P9 |
+| V-09 | 안전 판단에는 **캐시된 잔고를 쓰지 않는다**. 잔고 서비스에 새로 읽는 길을 둔다 | 가스 잔고 확인(FR-WAL-19)이 15초 전 값이면 틀릴 수 있다 | P7 |
+| V-10 | 위험을 늘리는 설정 변경은 **웹에서만, 대기 시간 뒤** 적용한다. 주소록, 한도 올리기, 확인 수준 낮추기가 같은 방식을 쓴다 | 에이전트가 침해당해도 바꿀 수 없다(NFR-SEC-10, D-26) | P9 |
+
+### 17.4 행동 기록 모델
+
+테이블은 필요한 단계에서만 만든다. 열은 뼈대만 적는다.
+
+| 테이블 | 내용 | 단계 |
+|---|---|---|
+| `wallet_actions` | 행동 1건: 유형, 등급, 상태, 정규화한 입력, 체인, 어댑터, 요청 경로·client, 멱등 키 | P8 (1등급만) |
+| `wallet_action_txs` | 거래 1건: 행동 ID, 순서·역할(`approve`, `main`, `destination`), 체인, 시도 횟수, Privy 거래 ID, tx 해시, 상태, 가스 | P8 |
+| `participations` (변경) | 퀘스트 진행과 완료 근거(체인, tx 해시, 로그 위치)만 남긴다. `action_id` 는 선택 | P8 |
+| `wallet_limits`, `wallet_limit_usage` | 사용자 한도와 대기 중 변경, 일 누적 예약 | P9 |
+| `wallet_operations` | 승인 조건: `operation_id`, `revision`, `terms`, 거래 내용의 해시, 만료, 상태 | P10 |
+| `address_book` | 받는 주소: 네트워크 타입, 컨트랙트면 체인, 쓸 수 있는 시각 | P10 |
+
+```mermaid
+stateDiagram-v2
+  [*] --> ready: 1·2등급
+  [*] --> awaiting_approval: 3등급 (P10)
+  awaiting_approval --> awaiting_approval: 조건 변경, 새 revision
+  awaiting_approval --> ready: 승인
+  awaiting_approval --> declined: 웹에서 거절
+  awaiting_approval --> expired: 만료
+  ready --> submitted: 서명·전송
+  ready --> failed: 정책·한도·시뮬레이션 거부
+  submitted --> submitted: 결과를 아직 모름
+  submitted --> settling: 출발 체인 확정 (체인 간, P11)
+  submitted --> completed: 확정
+  submitted --> failed: 실패 확인
+  settling --> settling: 도착을 아직 모름
+  settling --> completed: 도착 확인
+  settling --> failed: 실패나 환불 확인
+```
+
+- "모름" 은 실패가 아니다(NFR-REL-03). 지금 참여 상태 기계의 리스, `reference_id`, 재확인 네 경로(§6.3~§6.5)를 행동 단위로 옮겨 쓴다.
+- 같은 operation 은 한 번만 실행한다. `awaiting_approval → ready` 를 조건부 UPDATE 로 바꾸고, 이긴 요청만 서명으로 간다(NFR-REL-04).
+- 행동 상세는 1년 뒤 지우고, 탈퇴하면 계정과의 연결을 끊는다(NFR-PRV-03). 그래서 행동 기록은 포인트 원장과 외래 키로 묶지 않는다.
+
+**비 EVM 지갑을 지원할 때 바꿀 것 (지금은 바꾸지 않는다)**: 지원 시점이 정해지지 않았으므로 기록만 해 둔다.
+
+- 지금은 계정마다 EVM 지갑 하나를 `accounts.wallet_id`, `accounts.wallet_address` 에 둔다. EVM 주소는 모든 EVM 체인에서 같으므로 EVM 체인만 늘릴 때는 그대로 쓴다.
+- Solana 등은 지갑과 주소가 따로 필요하다. 그때 지갑을 별도 테이블로 옮긴다: 계정, 네트워크 타입, Privy 지갑 ID, 주소. 계정과 네트워크 타입의 조합은 하나만 둔다.
+- 잔고 API 의 최상위 `wallet_address` 는 EVM 지갑 주소로 남기고, 다른 타입의 주소는 필드를 더해 알려 준다. 기존 필드의 뜻은 바꾸지 않는다.
+- 체인 간 swap 의 도착 체인이 비 EVM 이고 사용자에게 그 타입의 지갑이 없으면, 도착 주소는 주소록(FR-WAL-13)에서만 고른다.
+
+### 17.5 P8 과 P9 의 경계
+
+요구사항은 온체인 조건 퀘스트를 P8, 행동 구조를 P9 로 나눈다. 그대로 따로 설계하면 다음 문제가 생긴다.
+
+- 지금 `participations` 는 퀘스트 진행과 실행 기록(시도, Privy 거래 ID, 가스)을 함께 가진다.
+- P8 에서 "거래를 우리가 보내지 않아도 완료" 를 넣으려면 이 둘을 나눠야 한다. "대신 실행" 버튼(FR-QST-10)도 행동에 연결된다.
+- P9 에서 행동 테이블을 만들면 P8 에서 옮긴 운영 데이터를 **한 번 더** 옮긴다.
+
+그래서 **P8 에서 행동 테이블 두 개를 먼저 만들고 지금의 1등급 실행을 옮긴다.** P9 는 여기에 2등급 입력, 한도, 통계, 킬스위치를 더한다. 사용자에게 보이는 기능의 단계는 바뀌지 않는다.
+
+### 17.6 실행 순서
+
+모든 행동이 같은 순서를 지난다. 단계가 올라가면 칸이 채워질 뿐 순서는 바뀌지 않는다.
+
+| 순서 | 하는 일 | 1등급 (P8) | 2등급 (P9) | 3등급 (P10~) |
+|---|---|---|---|---|
+| 1 | 호출자, scope, 경로별 최대 등급 | O | O | O |
+| 2 | 입력 검증·정규화 | 입력 없음 | 스키마와 상한 | 토큰·주소·체인 목록 |
+| 3 | 등급 판정 | 고정 | 고정 | 입력에 따라 |
+| 4 | 킬스위치, 한도 예약, 대납 한도 | 지금의 스위치·예산 | O | O |
+| 5 | 미리보기·시뮬레이션 | Privy 내장 | O | `terms` 를 만듦 |
+| 6 | 승인 | 가입 때 1회 | 가입 때 1회 | 건별 |
+| 7 | 서명 직전 재검사: 스위치, 한도, `to`·`spender` 허용 목록, 거래 해시 = 승인한 해시 | 허용 목록 | O | O |
+| 8 | 서명 | 서버 위임 | 서버 위임 | 사용자 (D-20) |
+| 9 | 추적과 완료 판정 | O | O | 체인·어댑터별 |
+
+approval 해제(P11)는 위험을 줄이는 행동이라 4·7 에서 킬스위치만 건너뛴다(FR-OPS-05 ⑤).
+
+### 17.7 단계별로 정할 것과 막는 조건
+
+| 단계 | 그 단계에서 정할 것 | 먼저 확인할 것 |
+|---|---|---|
+| P7 | §18 | device flow 시험 (A2-07 ①) |
+| P8 | 외부 거래를 찾는 방법. 상주 프로세스가 없으므로 "확인" 요청, 조회 때, cron 에서 로그를 읽는 방식을 비교한다. 계정당 여러 번 완료하는 퀘스트의 키. 운영 참여 기록의 이전 | A2-02, A2-06, RPC 의 로그 조회 범위 제한 |
+| P9 | 한도 수치, 2등급 입력 스키마, 통계 항목 | A2-02 |
+| P10 | `terms` 형식, 웹 확인 화면, 사용자가 서명했는데 브라우저가 결과를 알려 주지 못했을 때 거래를 찾는 방법, MCP | A2-03, A2-06, A2-07 ②③ |
+| P11 | 체인 간 어댑터 선택, 도착 확인 | 테스트넷이 있는 어댑터 |
+| P12 | USD 환산, 프리셋 금액, SODAX 허용 목록 감시 | 법률 검토, A2-01, A2-02, A2-05 |
+
+**A2-02 와 A2-06 은 P8 설계 전에 시험한다** (2026-12-24 결정). 결과를 쓰는 단계는 P9, P10 이지만, A2-06 의 "approve 와 스왑에 창이 몇 번 뜨는가", "대납을 어떻게 보내는가" 는 §17.4 의 거래 모델에, A2-02 는 2등급의 범위에 영향을 준다. 둘 다 테스트넷 시험이고 운영에 영향이 없다.
+
+**요구사항에서 정리할 점 (A2-02 결과가 나오면)**: §4.2 는 "Privy Wallet policy 로 막을 수 없는 조건이 있으면 한 등급 올린다" 고 하고, FR-WAL-03 은 "강제할 수 없는 조건은 서버 한도와 사후 감시로 보완한다" 고 한다. A2-02 가 실패하면 모의 스왑의 금액 지정이 2등급인지 3등급인지 두 문장이 다르게 답한다.
+
+### 17.8 요구사항 연결 (P8~P12)
+
+| 요구사항 | 이 절의 위치 | 상세 설계 |
+|---|---|---|
+| FR-QST-03, FR-QST-08, FR-QST-09, FR-QST-10, FR-QST-11 | §17.2, §17.5 | P8 |
+| FR-WAL-09, FR-WAL-10, FR-WAL-11, FR-INT-13, FR-OPS-04, FR-OPS-05, FR-OPS-06, NFR-PRV-03, NFR-REL-03, NFR-SEC-02, NFR-SEC-10 | §17.3, §17.4, §17.6 | P9 |
+| FR-WAL-03, FR-WAL-04, FR-INT-10, NFR-SEC-01 | §17.3 V-07, §17.6 | P9, P10, P12 |
+| FR-INT-09, FR-INT-11, FR-WAL-08, FR-WAL-12, FR-WAL-13, FR-WAL-14, FR-WAL-17, FR-WAL-18, FR-WAL-19, FR-PTN-02, FR-PTN-03, NFR-SEC-07, NFR-SEC-08, NFR-SEC-09, NFR-REL-04 | §17.3, §17.4, §17.6 | P10 (FR-WAL-17, FR-PTN-02 는 P12 에도) |
+| FR-WAL-15, FR-WAL-16 | §17.4, §17.6 | P11 |
+
+---
+
+## 18. P7 설계: 잔고 조회, 체인 설정, scope 분리
+
+> **상태: 잔고 조회·체인 설정·`wallet:read` 구현 완료 (2026-12-24), 배포 전.** 남은 것은 운영에서 SC-05 확인(§18.8)과 FR-INT-14(§18.7, device flow 시험 중)다. 구현하면서 바뀐 점은 §18.10 에 있다.
+
+### 18.1 범위
+
+| 요구사항 | 내용 | 설계 |
+|---|---|---|
+| FR-WAL-06 (Must) | 여러 체인의 네이티브·ERC-20 과 우리 배지 NFT 잔고 조회. 조회 시각 표시, 짧은 캐시 | §18.3, §18.4, §18.6 |
+| FR-WAL-07 (Must) | 지원 체인을 설정으로 관리: RPC, 탐색기, 허용 등급 | §18.2 |
+| FR-INT-12 (Must) | scope 분리: `wallet:read`. `wallet:execute` 는 P9 | §18.5 |
+| FR-INT-14 (Should) | Poppy 를 지원하지 않는 에이전트의 입구 | §18.7. **시험 결과가 나온 뒤에 설계한다** |
+| NFR-OPS-03 | 외부 API 한도 감시 | §18.4 |
+
+여러 단계가 함께 쓰는 결정은 §17 을 따른다. 온체인 실행은 바뀌지 않는다. 퀘스트 템플릿, Privy Wallet policy, 서명자, 가스 대납은 지금 그대로다. DB 마이그레이션도 없다(FR-INT-14 는 제외).
+
+### 18.2 지원 체인 설정 (FR-WAL-07)
+
+`config/chains.ts` 와 `config/tokens.ts` 에 둔다. 코드와 함께 검토·배포하므로 관리 화면은 만들지 않는다.
+
+```ts
+interface ChainBase {
+  key: string                // 'base-sepolia'. API 와 DB 의 식별자 (V-01)
+  name: string
+  testnet: boolean
+  privyName: string          // Privy 잔고 API 의 chain 값
+  explorerUrl: string
+  defaultRpcUrl: string      // env 로 바꿀 수 있다
+  allowedGrades: (1 | 2 | 3)[]   // 실행을 허용하는 등급. [] 이면 조회만
+}
+
+export interface EvmChainConfig extends ChainBase {
+  networkType: 'evm'
+  chainId: number            // EIP-155. EVM 에만 있다
+}
+
+// 비 EVM 은 필요한 단계에서 타입을 더한다: EvmChainConfig | SolanaChainConfig
+export type ChainConfig = EvmChainConfig
+
+export interface TokenConfig {
+  chain: string              // ChainConfig.key
+  symbol: string             // 같은 체인에서 고유 (V-02)
+  type: 'native' | 'erc20' | 'erc721'
+  decimals: number
+  address: Address | null    // native 는 null, 배지는 기존 env 에서 온다
+  privyAsset: string | null  // null 이면 RPC 로 읽는다
+}
+```
+
+거래 가능 여부와 가스 부담 주체는 실행이 생기는 단계(P9, P10)에서 필드로 더한다. 쓰지 않는 필드를 미리 만들지 않는다.
+
+| 키 | 네트워크 타입 | chain id | `allowedGrades` | 자산 | NFT |
+|---|---|---|---|---|---|
+| `base-sepolia` (기본) | `evm` | 84532 | `[1]` | ETH, USDC | AQB 배지 |
+| `arbitrum-sepolia` | `evm` | 421614 | `[]` (조회만) | ETH, USDC | 없음 |
+
+- 두 번째 체인을 Arbitrum Sepolia 로 한 이유: Privy 잔고 API 가 지원하고(2026-12-24 실측), 메인넷 후보인 Arbitrum 의 테스트넷이며, A2-01(체인별 Privy Wallet policy) 확인에도 테스트넷 2개가 필요하다.
+- **설정은 실행 권한을 넓히지 못한다.** 실행기와 Privy Wallet policy 의 `84532` 상수는 그대로 두고 설정에서 읽지 않는다. `allowedGrades` 가 비어 있지 않은 체인이 Base Sepolia 하나뿐인지 테스트로 고정한다. 이 테스트는 P9 이후 의도적으로 바꾼다.
+- RPC: Base Sepolia 는 지금의 `RPC_URL`, `RPC_URL_FALLBACK` 을 쓴다. 다른 체인은 `defaultRpcUrl` 을 쓴다. P7 에서 RPC 로 읽는 것은 배지뿐이라 Arbitrum Sepolia 의 RPC 는 아직 호출되지 않는다. 그래서 바꿔 쓰는 환경 변수 `RPC_URL_<체인 키>`(예: `RPC_URL_ARBITRUM_SEPOLIA`)는 그 RPC 를 처음 쓰는 단계에서 더한다.
+- 코드 곳곳에 직접 쓴 체인 이름과 탐색기 주소(`me.ts`, `quests/service.ts`, `quests/participation.ts`, `/me` 와 퀘스트 화면)를 이 설정에서 읽게 바꾼다. API 응답 값은 달라지지 않는다.
+
+### 18.3 잔고 API (FR-WAL-06, UC-08)
+
+`GET /api/v1/wallet/balances`, scope `wallet:read`, Poppy Session 필요.
+
+- `chain`(선택, 반복 가능): 체인 키(`base-sepolia`). 없으면 설정의 모든 체인. 지원하지 않는 값은 `400 invalid_request` 이고, 설명에 지원하는 키를 적는다.
+- 다른 사람의 지갑은 조회할 수 없다. 지갑은 토큰의 계정에서만 정하고, 주소를 입력으로 받지 않는다.
+
+```jsonc
+// WalletBalances
+{
+  "wallet_address": "0x…",
+  "balances": [
+    { "chain": { "key": "base-sepolia", "id": 84532, "name": "Base Sepolia", "testnet": true },
+      "type": "native",              // "native" | "erc20" | "erc721"
+      "symbol": "ETH",
+      "contract_address": null,
+      "amount": "0.0125",            // 사람이 읽는 값. 문자열
+      "raw_amount": "12500000000000000",
+      "decimals": 18 },
+    { "chain": { "key": "base-sepolia", "id": 84532, "name": "Base Sepolia", "testnet": true },
+      "type": "erc721", "symbol": "AQB", "contract_address": "0x…",
+      "amount": "1", "raw_amount": "1", "decimals": 0 }
+  ],
+  "unavailable": [                   // 지금 읽지 못한 자산. 0 이라는 뜻이 아니다
+    { "chain": { "key": "arbitrum-sepolia", "id": 421614, "name": "Arbitrum Sepolia", "testnet": true }, "symbols": ["ETH", "USDC"] }
+  ],
+  "fetched_at": "2026-12-24T03:00:00.000Z"   // balances 중 가장 오래된 조회 시각
+}
+```
+
+- **0 도 보여 준다.** 설정한 자산은 잔고가 0 이어도 `balances` 에 넣어, 에이전트가 "없음" 과 "모름" 을 구별하게 한다.
+- 금액은 문자열이다. JSON 숫자로 주면 18자리 값의 정밀도가 깨진다. `amount` 는 `raw_amount` 와 `decimals` 로 우리가 계산한다.
+- `testnet: true` 와 OpenAPI 설명으로 테스트넷 자산에 가치가 없다는 것을 알린다. 법정화폐 환산은 제공하지 않는다(Privy 는 메인넷만 지원한다).
+- 일부만 읽었으면 `200` 과 `unavailable`, 하나도 못 읽었으면 `503 temporarily_unavailable` + `Retry-After: 10` 이다.
+- 응답의 `chain.id` 는 기존 퀘스트 API 와 같은 EVM chain id 이고, 비 EVM 체인이 생기면 `null` 이 된다.
+- 기존 `GET /me` 는 바꾸지 않는다.
+
+### 18.4 조회 방식, 캐시, 한도
+
+```mermaid
+sequenceDiagram
+  participant A as 에이전트 / 웹 /me
+  participant S as 잔고 서비스
+  participant P as Privy 잔고 API
+  participant R as Base Sepolia RPC
+  A->>S: 잔고 요청 (계정, 체인 목록)
+  alt 15초 안의 결과가 있음
+    S-->>A: 저장된 값과 그 조회 시각
+  else 없음
+    par 체인마다 1회
+      S->>P: GET /v1/wallets/{id}/balance?chain=…&asset=eth&asset=usdc
+      P-->>S: raw_value, decimals
+    and 배지
+      S->>R: balanceOf(지갑)
+      R-->>S: 개수
+    end
+    S-->>A: 합친 결과 + 읽지 못한 자산
+  end
+```
+
+- 구현 위치는 `src/server/wallet/balances.ts` 다. 에이전트 API 와 웹 화면이 같은 함수를 쓴다. 함수는 요청 객체가 아니라 호출자 정보(V-04)를 받으므로, FR-INT-14 와 MCP 입구가 생겨도 그대로 쓴다. 캐시를 건너뛰고 새로 읽는 선택지를 둔다(V-09). P7 의 API 에는 노출하지 않는다.
+- **Privy 는 체인마다 따로 부른다.** 한 번에 여러 체인을 물을 수 있지만, 하나라도 잘못되면 요청 전체가 400 이라 정상 체인까지 못 읽는다. 배지는 Privy 가 ERC-721 을 지원하지 않아 RPC 로 읽는다(2026-12-21 실측).
+- 제한 시간은 호출마다 5초이고 자동 재시도는 없다.
+- **응답을 그대로 믿지 않는다.** 요청한 자산이 빠졌거나, 소수 자릿수가 설정과 다르거나, 값이 0 이상의 정수가 아니면 그 자산은 `unavailable` 로 두고 오류 로그를 남긴다. 0 으로 바꾸지 않는다.
+- 캐시는 **함수 인스턴스 메모리, 15초**, 키는 지갑·체인·읽는 곳(Privy, RPC)이다. 배지 조회만 실패하면 Privy 결과는 캐시에 남는다. 실패는 저장하지 않고, 같은 키의 동시 요청은 한 번만 부른다. 잔고를 DB 에 저장하지 않으므로 개인정보 보관 항목이 늘지 않고 마이그레이션도 없다. 인스턴스가 여러 개면 각각 부르지만 아래 한도가 막는다. 거래가 끝난 직후 최대 15초 동안 이전 값이 보일 수 있고, `fetched_at` 으로 알 수 있다.
+- 한도: `balancesPerAccount` 계정당 30회/분을 `config/limits.ts` 에 더한다. 캐시에 없어 외부를 부를 때만 센다. 웹 화면은 퀘스트가 진행 중일 때 5초마다 새로 고치는데, 이 규칙이면 사용자가 한도에 걸리지 않는다.
+- 감시(NFR-OPS-03): Privy 응답의 `x-ratelimit-remaining` 이 한도의 20% 아래면 `[wallet]` 경고 로그를 남긴다. 실측 한도는 1,000회이고 창은 약 10초로 보인다(2026-12-24, 문서로는 확인하지 못했다). Privy 가 429 를 주면 해당 체인을 `unavailable` 로 답한다. 호출 수는 기존 시간별 사용량 집계(`withUsage`)로 본다.
+- 테스트 모드: `WALLET_PROVIDER=fake` 면 가짜 잔고 공급자를 쓰고, `ANVIL_RPC_URL` 이 있으면 Base Sepolia 의 네이티브 잔고와 배지를 Anvil 에서 읽는다. 운영에서는 지금처럼 이 변수들이 있으면 기동이 실패한다.
+
+### 18.5 scope (FR-INT-12)
+
+| scope | 허용하는 것 | changes | personal_data | 게시 시점 |
+|---|---|---|---|---|
+| `wallet:read` | 지원 체인의 지갑 잔고. 나중에 행동 이력(P9~) | none | true | P7 |
+| `wallet:execute` | 행동 실행. 3등급은 건별 승인이 추가로 필요 | irreversible | false | 첫 실행 기능과 함께 (P9, §18.9) |
+
+- `profile:read` 의 지갑 주소는 그대로 둔다. 빼면 이미 연결된 에이전트의 `/me` 가 깨진다.
+- **이미 연결된 에이전트**(뮤즈 등)의 토큰에는 `wallet:read` 가 없다. 자동으로 더해 주지 않는다. 사용자가 동의한 적이 없는 권한이기 때문이다. 잔고를 부르면 `403 insufficient_scope` 와 `scope="wallet:read"` 를 받고, 에이전트는 필요한 scope 전부로 다시 로그인을 요청한다(규격 §5.4, §7). 사용자는 동의 화면을 한 번 더 본다. 그동안 기존 기능은 계속 된다.
+- `SCOPES` 배열이 발견 문서, OAuth 메타데이터, OpenAPI, 동의 화면의 공통 출처라 한 곳에 더하면 모두 바뀐다. 동의 화면 문구는 한·영 사전에 더한다.
+- 설명(영어): "See the balances of your agent-quest wallet on the supported networks. Needed to tell you what is in your wallet. Cannot move anything."
+
+### 18.6 화면
+
+- `/{lang}/me`: 지갑 주소 아래에 잔고를 체인별로 보여 준다. 자산, 수량, "테스트넷" 표시, 조회 시각(KST)이 있다.
+- 잔고는 별도 `Suspense` 로 불러온다. Privy 가 느리거나 멈춰도 포인트와 퀘스트는 바로 보인다.
+- 읽지 못한 자산은 "지금 불러올 수 없음" 으로 표시한다. 0 으로 보이면 안 된다.
+- 브라우저 조작형 에이전트용으로 `data-balance-chain`, `data-balance-symbol`, `data-balance-amount` 를 붙인다(§8.5).
+- `/docs/agents` 에 잔고 조회 방법과 `wallet:read` 를 더한다.
+
+### 18.7 Poppy 를 지원하지 않는 에이전트의 입구 (FR-INT-14): 시험 후 설계
+
+시험용 서버(`test/live/device-flow/`, 2026-12-24 에 https://device-flow-test.vercel.app 로 배포)로 A2-07 ① 을 먼저 확인한다. 계정도 자산도 없는 별도 서비스이고, agent-quest 코드와 이어져 있지 않다.
+
+| 확인할 것 | 판정 방법 |
+|---|---|
+| OpenAPI 를 읽고 device flow 를 시작하는가 | 서버 로그의 `device_started` |
+| 사용자에게 링크와 코드를 보여 주는가 | 대화 화면 |
+| 승인할 때까지 기다리거나, 승인했다고 말하면 이어서 토큰을 받는가 | 로그의 `token_poll` 결과와 횟수 |
+| 받은 토큰으로 로그인이 필요한 조회를 하는가 | 승인 화면에만 나오는 확인 번호를 에이전트가 맞게 답함 |
+| 상태를 바꾸는 호출(메모 저장)도 하는가 | 다시 조회했을 때 메모가 바뀜 |
+| 새 대화에서도 토큰을 쓰는가 | 새 대화에서 조회 |
+
+| 결과 | 다음 |
+|---|---|
+| 조회까지 됨 | device flow 로 설계한다. API 키는 열지 않는다(D-29) |
+| 코드 표시, 대기, 토큰 사용 중 하나가 안 됨 | 개인 API 키로 설계한다. 다만 임의 헤더를 보내지 못하는 것이 원인이면 API 키도 안 되므로 입구를 미룬다 |
+
+어느 쪽이든 지킬 것:
+
+- 가입은 웹에서만 한다. scope 선택, 30일 만료, 언제든 철회, 별도 호출 한도를 두고 1·2등급만 허용한다.
+- 이 토큰은 Poppy Session 없이 받는다. 그래서 Poppy 토큰과 **종류를 구분해 저장**하고, Poppy 토큰을 Session 없이 쓰는 것은 계속 거부한다. 이 구분이 없으면 지금의 세션 검증을 우회할 수 있다.
+- device flow 는 피싱에 약하다. RFC 10027 §2 의 위험 평가를 설계에 넣고, 완성된 링크로 들어와도 코드 대조와 승인 버튼을 거치게 한다.
+- 공용 발견 문서에 device flow 를 광고하면 Poppy 에이전트에게도 Device Sign-In 을 제공한다는 뜻이 된다(규격 §4.3). OpenAPI 로만 안내할지 이때 정한다.
+
+### 18.8 테스트와 완료 조건
+
+| ID | 확인 |
+|---|---|
+| T-07-a | `wallet:read` 없는 토큰은 `403` 과 필요한 scope 를 받는다. 토큰이 없으면 `401` |
+| T-07-b | 항상 토큰 계정의 지갑만 조회한다. 두 계정이 연달아 불러도 캐시가 섞이지 않는다 |
+| T-07-c | 한 체인이 실패하면 다른 체인은 나오고 실패한 자산은 `unavailable` 이다. 모두 실패하면 `503` + 정수 `Retry-After` |
+| T-07-d | 자산 누락, 다른 소수 자릿수, 잘못된 값을 0 으로 바꾸지 않는다 |
+| T-07-e | 15초 안에는 외부를 다시 부르지 않고, 지나면 부른다. 실패는 캐시하지 않는다. 한도 초과는 `429` |
+| T-07-f | 큰 값(18자리, 2^53 초과)이 정확하다 |
+| T-07-g | 실행이 허용된 체인은 Base Sepolia 하나다. 설정을 바꿔도 실행기와 Privy Wallet policy 의 체인은 그대로다 |
+| E2E | `/me` 에 잔고가 보이고, 잔고가 실패해도 나머지 화면이 나온다. 가짜 에이전트가 기존 연결 → `403` → 재동의 → 잔고 조회까지 한다 |
+
+**완료 조건 (SC-05)**: 운영에서 뮤즈에게 한 줄로 물어 잔고를 답하고, 그 값이 탐색기와 같다. 0 끼리 비교하면 증명이 안 되므로 **테스트 지갑에 테스트넷 ETH 와 USDC 를 조금 넣고** 확인한다. 2026-12-24 실측에서는 네이티브 잔고가 두 체인 모두 RPC 와 같았지만 값이 0 이었다.
+
+구현 순서: 체인 설정과 상수 정리 → 잔고 서비스 → scope 와 API → 웹 화면 → 문서와 가짜 에이전트. FR-INT-14 는 시험 결과를 보고 따로 진행한다.
+
+### 18.9 결정 (2026-12-24, 사용자 확정)
+
+| # | 질문 | 결정 | 이유 |
+|---|---|---|---|
+| 1 | `wallet:execute` 를 언제 게시하는가? | **P9 에 첫 실행 기능과 함께** | 먼저 게시하면 아무 기능도 없는 "되돌릴 수 없는" 권한에 미리 동의를 받게 된다. 대신 에이전트가 P9 에서 동의를 한 번 더 받는다. 요구사항 FR-INT-12 의 단계도 고쳤다 |
+| 2 | 메인넷 잔고도 보여 주는가? | **P7 에서는 뺀다** | 보여 주면 입금해도 된다는 뜻으로 읽히는데, P12 전에는 우리 서비스로 옮길 방법이 없다. 나중에 설정에 체인만 더하면 된다 |
+| 3 | 체인 구성 | **Base Sepolia + Arbitrum Sepolia** | §18.2 |
+
+### 18.10 구현 기록 (2026-12-24)
+
+| 항목 | 내용 |
+|---|---|
+| 코드 | `config/chains.ts`, `config/tokens.ts`, `src/server/wallet/balances.ts`(캐시, 합치기, 값 검사), `src/server/wallet/balance-sources.ts`(Privy, 배지 RPC, 가짜), `src/server/api/wallet.ts`, `src/components/wallet/WalletBalances.tsx` |
+| 설계와 다른 점 | **Privy 잔고는 SDK 대신 REST 로 직접 부른다.** `@privy-io/node` 0.43 은 목록을 `asset=eth,usdc` 로 합쳐 보내고 API 는 400 으로 거부한다. `asset=eth&asset=usdc` 는 된다 |
+| 한도 | 한 요청이 체인 여러 개를 새로 읽어도 1회로 센다. 동시에 온 같은 요청은 하나의 호출을 함께 쓰고 추가로 세지 않는다 |
+| 테스트 | 단위·통합은 `test/unit/wallet`, `test/integration/wallet-balances.test.ts`. E2E 는 `test/e2e/wallet.spec.ts`(기존 연결 → 403 → 재동의 → 조회, 잔고 실패 시 화면). 검증 로직 26곳을 뒤집어 모두 잡히는 것을 확인했다 |
+| 실제 연동 | 스파이크 지갑으로 Privy 와 RPC 를 불러 두 체인의 ETH·USDC 와 배지 1개를 읽었다. ETH·USDC 는 모두 0 이라 SC-05 의 증명은 아니다 |
+| 남은 것 | 배포, 테스트넷 ETH·USDC 를 넣은 지갑으로 SC-05 확인, 이미 연결된 에이전트의 재동의 확인 |

@@ -3,11 +3,14 @@ import { notFound, redirect } from 'next/navigation'
 import { connection } from 'next/server'
 import { Suspense } from 'react'
 
+import { explorerAddressUrl, explorerTxUrl, QUEST_CHAIN } from '../../../../config/chains'
+
 import { AuthProvider } from '@/components/auth/AuthProvider'
 import { SignOut } from '@/components/auth/SignIn'
 import { AutoRefresh } from '@/components/AutoRefresh'
 import { CopyText } from '@/components/CopyText'
 import { JoinButton } from '@/components/quests/JoinButton'
+import { WalletBalances } from '@/components/wallet/WalletBalances'
 import { getDictionary, type Dictionary } from '@/i18n/dictionary'
 import { fill } from '@/i18n/labels'
 import { isLocale, type Locale } from '@/i18n/locales'
@@ -74,7 +77,7 @@ async function Me({ lang, searchParams }: { lang: Locale; searchParams: PageProp
         <dt className="text-zinc-500">{dict.me.wallet}</dt>
         <dd>
           <a
-            href={`https://sepolia.basescan.org/address/${account.walletAddress}`}
+            href={explorerAddressUrl(QUEST_CHAIN, account.walletAddress)}
             target="_blank"
             rel="noreferrer"
             className="font-mono text-sm underline"
@@ -87,6 +90,13 @@ async function Me({ lang, searchParams }: { lang: Locale; searchParams: PageProp
         <dd data-points={points}>{points}</dd>
       </dl>
       <p className="mt-2 text-sm text-zinc-500">{dict.me.pointsNote}</p>
+      <section id="balances" className="mt-10">
+        <h2 className="text-xl font-semibold">{dict.me.balances}</h2>
+        {/* Its own boundary: a slow provider must not hold back the points and quests. */}
+        <Suspense fallback={<p className="mt-3 text-sm" aria-busy="true">…</p>}>
+          <WalletBalances account={account} lang={lang} dict={dict} />
+        </Suspense>
+      </section>
       <section id="quests" className="mt-10">
         <h2 className="text-xl font-semibold">{dict.quests.title}</h2>
         {result && (
@@ -175,7 +185,7 @@ function QuestItem({ item, lang, dict }: { item: WebQuest; lang: Locale; dict: D
         {reason && status !== 'confirmed' ? ` · ${dict.quests.unavailable[reason]}` : ''}
       </p>
       {p?.txHash && (
-        <a href={`https://sepolia.basescan.org/tx/${p.txHash}`} target="_blank" rel="noreferrer" className="text-sm underline" data-tx-hash={p.txHash}>
+        <a href={explorerTxUrl(QUEST_CHAIN, p.txHash)} target="_blank" rel="noreferrer" className="text-sm underline" data-tx-hash={p.txHash}>
           {dict.quests.tx}
         </a>
       )}

@@ -42,6 +42,7 @@ describe('buildOpenApi', () => {
       '/quests',
       '/quests/{questId}',
       '/quests/{questId}/participations',
+      '/wallet/balances',
     ])
   })
 
@@ -63,6 +64,7 @@ describe('buildOpenApi', () => {
   it('names the scope each operation needs', () => {
     expect(spec.paths['/me'].get.security).toEqual([{ poppyOAuth: ['profile:read'] }])
     expect(spec.paths['/me/points'].get.security).toEqual([{ poppyOAuth: ['profile:read'] }])
+    expect(spec.paths['/wallet/balances'].get.security).toEqual([{ poppyOAuth: ['wallet:read'] }])
     expect(spec.paths['/me/referrer'].put.security).toEqual([{ poppyOAuth: ['profile:write'] }])
     expect(spec.paths['/leaderboard'].get.security).toEqual([{}, { poppyOAuth: ['profile:read'] }])
     expect(spec.components.schemas.SetReferrer).toMatchObject({ additionalProperties: false, required: ['code'] })

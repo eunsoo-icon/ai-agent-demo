@@ -105,12 +105,14 @@ describe('discovery document', () => {
           'quests:execute': expect.stringMatching(/cannot be undone\.$/),
           'profile:read': expect.stringMatching(/^See your wallet address/),
           'profile:write': expect.stringMatching(/^Apply a friend's referral code/),
+          'wallet:read': expect.stringMatching(/Cannot move anything\.$/),
         },
         scope_hints: {
           'quests:read': hint('none', false),
           'quests:execute': hint('irreversible', false),
           'profile:read': hint('none', true),
           'profile:write': hint('irreversible', false),
+          'wallet:read': hint('none', true),
         },
       },
       apis: [
@@ -144,7 +146,7 @@ describe('discovery document', () => {
     expect(await pr.json()).toEqual({
       resource: ORIGIN,
       authorization_servers: [ORIGIN],
-      scopes_supported: ['quests:read', 'quests:execute', 'profile:read', 'profile:write'],
+      scopes_supported: ['quests:read', 'quests:execute', 'profile:read', 'profile:write', 'wallet:read'],
       bearer_methods_supported: ['header'],
     })
     const as = (await (await app.fetch(new Request(`${ORIGIN}/.well-known/oauth-authorization-server`))).json()) as Record<string, unknown>

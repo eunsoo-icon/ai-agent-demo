@@ -32,6 +32,8 @@ export const LIMITS = {
   /** Agent API calls per account (signed-in requests). */
   accountApiPerAccount: { name: 'account', limit: 120, windowSec: MINUTE },
   participationsPerAccount: { name: 'participations', limit: 10, windowSec: HOUR },
+  /** Balance reads that call Privy or the RPC, per account. Cached answers are not counted (design §18.4). */
+  balancesPerAccount: { name: 'balances', limit: 30, windowSec: MINUTE },
   sponsoredPerAccount: { name: 'sponsored', limit: 5, windowSec: DAY },
 } as const satisfies Record<string, RateLimit>
 

@@ -85,7 +85,8 @@ export class PrivyWalletService implements WalletService {
 
 /**
  * Test wallet. The test user's name picks the signer state, so tests can reach every branch:
- * a name containing `nosigner` has no signer, `badpolicy` has a signer with another policy.
+ * a name containing `nosigner` has no signer, `badpolicy` has a signer with another policy, and
+ * `nobalance` has a wallet whose balances cannot be read (FakeBalanceSource).
  */
 export class FakeWalletService implements WalletService {
   /** Users whose signer was removed in the browser (the fake of `removeSigners`, design §4.4). */
@@ -108,6 +109,7 @@ export class FakeWalletService implements WalletService {
       : privyUserId.includes('badpolicy')
         ? 'policy_mismatch'
         : 'active'
-    return { walletId: `fake-wallet-${hex.slice(0, 16)}`, address: getAddress(`0x${hex.slice(0, 40)}`), signerState }
+    const mark = privyUserId.includes('nobalance') ? 'nobalance-' : ''
+    return { walletId: `fake-wallet-${mark}${hex.slice(0, 16)}`, address: getAddress(`0x${hex.slice(0, 40)}`), signerState }
   }
 }

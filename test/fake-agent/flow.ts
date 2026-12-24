@@ -116,7 +116,7 @@ export async function runSignedIn(ctx: FlowContext, opts: SignedInOptions): Prom
   const log = ctx.log ?? (() => {})
   const origin = ctx.origin.replace(/\/$/, '')
   const agent = ctx.agent
-  const scopes = opts.scopes ?? ['quests:read', 'quests:execute', 'profile:read']
+  const scopes = opts.scopes ?? ['quests:read', 'quests:execute', 'profile:read', 'wallet:read']
 
   const as = await discoverAuthServer(fetchFn, origin.toLowerCase())
   check(as.tokenEndpoint === `${as.issuer}/oauth/token`, `unexpected token endpoint ${as.tokenEndpoint}`)
@@ -191,6 +191,14 @@ export async function runSignedIn(ctx: FlowContext, opts: SignedInOptions): Prom
     check(pointsAfter === pointsBefore + Number(participation.points_awarded), `points went ${pointsBefore} -> ${pointsAfter}, not +${String(participation.points_awarded)}`)
   }
   log(`points: ${pointsBefore} -> ${pointsAfter}`)
+
+  if (scopes.includes('wallet:read')) {
+    const wallet = await getJson('/api/v1/wallet/balances')
+    check(wallet.wallet_address === walletAddress, 'balances are for another wallet than GET /me')
+    const balances = wallet.balances as Array<{ chain: { key: string }; symbol: string; amount: string }>
+    check(Array.isArray(balances) && balances.length > 0, 'no balances')
+    log(`balances: ${balances.map((b) => `${b.chain.key} ${b.symbol} ${b.amount}`).join(', ')}`)
+  }
 
   // Refresh once, then revoke the sign-in with the refresh token: the access token stops working.
   const refreshed = await fetchFn(await agent.refresh(as.issuer, tokens.refresh_token))
