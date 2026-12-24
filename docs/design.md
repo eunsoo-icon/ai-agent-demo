@@ -703,7 +703,7 @@ sequenceDiagram
 2. 로그인, 지갑, signer, 정책, 가스 대납, 내보내기를 한 공급자로 끝낸다. 1인 운영(NFR-OPS-01)에 맞다.
 3. Web3Auth 는 서버 서명을 하려면 서버가 키를 받거나(FR-WAL-01 위반) Smart Accounts Kit + 번들러 + 페이마스터를 따로 조합해야 한다.
 
-트레이드오프: Privy Wallet policy 엔진의 실제 평가 결과는 Privy 를 믿어야 한다(TEE 주장). 온체인 caveat 만큼 공개 검증 가능하지는 않다. 대신 §13.2 레벨 3 의 실연동 테스트로 거부 동작을 직접 확인한다. signer·정책·가스 대납은 지금 쓰는 Privy 플랜에서 실제로 동작했다(2026-12-22, §5.5). MAU·웹훅 범위는 아직 미확인이다 (U-05). 막히면 대안은 Web3Auth + Smart Accounts Kit delegation 이다 (§16.3).
+트레이드오프: Privy Wallet policy 엔진의 실제 평가 결과는 Privy 를 믿어야 한다(TEE 주장). 온체인 caveat 만큼 공개 검증 가능하지는 않다. 대신 실제 Privy 에 금지된 요청을 보내 거부 동작을 직접 확인했다(P1 실측, 아래 T-02-a). signer·정책·가스 대납은 지금 쓰는 Privy 플랜에서 실제로 동작했다(2026-12-22, §5.5). MAU·웹훅 범위는 아직 미확인이다 (U-05). 막히면 대안은 Web3Auth + Smart Accounts Kit delegation 이다 (§16.3).
 
 ### 5.2 키와 소유 구조
 
@@ -1572,7 +1572,7 @@ Session 헤더: `/quests`, `/quests/{id}`, `/leaderboard`, `/openapi.json` 은 S
 
 | Method | Path | 인증 | 설명 |
 |---|---|---|---|
-| POST | `/api/webhooks/privy` | svix 서명 (`PRIVY_WEBHOOK_SECRET`), 타임스탬프 5분 | 거래 상태 신호. 시크릿이 없으면 404. `reference_id` 는 본문 최상위·`data`·`transaction` 순으로 찾는다(U-07 실수신 때 실제 위치 확인) |
+| POST | `/api/webhooks/privy` | svix 서명 (`PRIVY_WEBHOOK_SECRET`), 타임스탬프 5분 | 거래 상태 신호. 시크릿이 없으면 404. `reference_id` 는 본문 최상위·`data`·`transaction` 순으로 찾는다. 실제 위치는 본문 최상위다(U-07, 2026-12-23 확인) |
 | GET | `/api/cron/reconcile` | `Authorization: Bearer ${CRON_SECRET}` (SHA-256 후 상수 시간 비교) | §6.5 경로 4. 순서: quorum 감시 → 열린 참여 최대 50건 reconcile(마지막 확인이 오래된 순) → 만료 행 정리. 응답 `{ quorum, reconciled, outcomes, cleaned }`. 일정은 `vercel.json` |
 
 ---
@@ -1851,7 +1851,10 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | 2 로컬 E2E | 같음 | `POPPY_TEST_CLIENT_OVERRIDES` 가 위 URL 을 실행 때 만든 파일(`test/e2e/.state/`, git 제외)로 매핑 (테스트 모드에서만) | 없음 (FakeIdentityProvider 의 "테스트 사용자로 로그인" 버튼을 Playwright 가 누름) |
 | 3 공개 실연동 | `https://<운영자 계정>.github.io/aq-fake-agent/agent.json` | GitHub Pages 에 `agent.json`, `jwks.json` 정적 게시 (jwks_uri 같은 도메인) | Google 로그인·동의 1회 (실제 Privy) |
 
-- 레벨 3 은 SC-01 직전에 공개 배포본을 상대로 실제 조회 경로(SSRF 검사, 캐시, Privy, Base Sepolia)를 모두 거친다.
+- 레벨 3 은 공개 배포본을 상대로 실제 조회 경로(SSRF 검사, 캐시, Privy, Base Sepolia)를 모두 거친다.
+- **레벨 3 은 생략한다 (2026-12-23 결정).** 뮤즈가 운영에서 같은 경로를 거쳤다: 공개 메타데이터·키 조회, 로그인·동의, 퀘스트 `confirmed`, refresh 회전, 토큰 폐기.
+  - 뮤즈로 확인하지 못한 것은 폐기한 토큰과 게시하지 않은 키의 거부다. 이 둘은 레벨 1·2 자동 테스트로만 확인했고 운영에서 따로 확인한 기록은 없다.
+  - 스크립트는 남겨 둔다. 인증·토큰 코드를 크게 바꾼 뒤 운영을 점검하거나, 뮤즈 연결 오류가 어느 쪽 문제인지 가릴 때 게시하고 실행한다.
 - **레벨 2 구성 (P3 구현)**: `pnpm test:e2e` (Playwright, `pnpm test` 와 분리). `test/e2e/server.ts` 가 PGlite 에 마이그레이션과 퀘스트를 넣고 `@electric-sql/pglite-socket` 으로 Postgres 와이어 프로토콜을 열고(이 머신에 Docker·Postgres 가 없어서), 가짜 에이전트 키와 메타데이터 파일을 만든 뒤, `AUTH_PROVIDER=fake`, `WALLET_PROVIDER=fake` 로 `next dev` 를 띄운다. 키는 실행마다 새로 만들고 Playwright 쪽은 `FakeAgent.restore()` 로 같은 에이전트가 된다. 소켓 서버는 쿼리를 직렬화하고 열린 트랜잭션은 그 연결의 쿼리만 받으므로 앱의 연결 풀(Next dev 는 페이지와 라우트 핸들러가 풀을 따로 가진다)을 그대로 쓴다. `pnpm fake-agent:keys` 와 고정 개인 JWK 는 레벨 3 에서 만든다 (아래 레벨 3 구성).
 - **레벨 3 구성 (P6 준비, 2026-12-21 구현)**:
   - **`pnpm fake-agent:keys --client-id https://<account>.github.io/aq-fake-agent/agent.json`**
@@ -1894,7 +1897,7 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | SC | 검증 방법 | 완료 판정 |
 |---|---|---|
 | SC-01 | 공개 배포 후 실제 피클 또는 Muse 에게 "agent-quest 가입해서 퀘스트 해줘" 한 줄 지시. 운영자가 관찰 기록(에이전트 경로: Poppy API 인지 브라우저 조작인지, 사람 개입 횟수, 걸린 시간)을 남긴다 | 가입 → 퀘스트 1개 `confirmed` → 포인트 확인, 사람 개입은 로그인·동의 1회. A-01 의 결과도 함께 기록 |
-| SC-02 | `test/e2e/agent-flow.spec.ts`: 레벨 2 가짜 에이전트로 발견 → sign-in → 목록 → `mint-badge` 참여 → `confirmed` → `/me` 포인트 확인 → 폐기 후 `invalid_token`. 레벨 3 은 같은 스크립트를 공개 배포본에 수동 실행 | 레벨 2 가 CI 에서 통과, 레벨 3 이 1회 통과 |
+| SC-02 | `test/e2e/agent-flow.spec.ts`: 레벨 2 가짜 에이전트로 발견 → sign-in → 목록 → `mint-badge` 참여 → `confirmed` → `/me` 포인트 확인 → 폐기 후 `invalid_token`. 레벨 3(같은 흐름을 공개 배포본에 수동 실행)은 뮤즈 실사용으로 대체했다(§13.2) | 레벨 2 가 CI 에서 통과. 레벨 3 은 필요할 때만 실행 |
 | SC-03 | §11.1 표의 T-01~T-06 테스트가 모두 존재하고 통과. 표의 각 행에서 테스트 파일 경로를 링크 | 표의 모든 행에 통과하는 테스트가 있다 |
 | SC-04 | 운영 리포트의 추천 귀속 수. 테스트로는 추천 흐름 E2E (코드 전달 3경로) | 실제 사용자 중 추천 귀속 1명 이상 |
 
@@ -1952,7 +1955,7 @@ NFR-PRV-02: Poppy User ID 는 어떤 API 응답, 화면, 로그, 감사 로그�
 | **P3 계정과 인가 서버** | Privy 로그인·웹 세션, 계정 생성·가입 퀘스트, 위임 동의·signer 확인, OAuth 메타데이터·authorize·consent·token·revoke, scope 강제, 연결 목록·해제, `auth` 블록 게시 | 가짜 에이전트 레벨 1·2 sign-in, 토큰 사용, 폐기 후 거부. T-05-b~d, T-02-d, T-06(계정·grant) 통과 | P1 Privy 검증, P2 | SC-02 일부, SC-03 |
 | **P4 퀘스트 실행** | 템플릿, 실행기, 상태 기계, 4중 확인 경로(대기, 웹훅, 지연, cron), 보상 한도, 가스 예산·자동 중지, signer quorum 감시(§12.5), 원장 기록, 웹 참여 버튼 | SC-02 레벨 2 전체 흐름 통과(Anvil + Fake Wallet). 실연동 1회 성공. T-01 전부, T-02-a~c 통과 | P1 컨트랙트, P3 | **SC-02**, SC-03 |
 | **P5 웹 완성·추천·탈퇴** | 화면 전체(ko/en), 추천 코드·프롬프트·3경로 귀속·보상, 리더보드, 설정(내보내기, 탈퇴), 브라우저 에이전트 E2E, 운영 스크립트(ops:report, points:adjust, quests:sync) | 모든 Must FR 구현. §11.1 의 T-01~T-06 전부 통과 | P4 | **SC-03** |
-| **P6 공개 배포와 실사용** | Vercel 배포, env 등록, cron, Privy 웹훅 URL 등록과 실수신 확인(U-07, P1 에서 이관), 가짜 에이전트 레벨 3 게시·실행, 피클·Muse 실사용 테스트, 추천 확산 | SC-01 기록 완료, SC-04 1명 이상. 선택: `/poppy/tasks`·feedback(FR-INT-07), skill_index, MCP(FR-INT-09), 브라우저 결합(규격 §6) | P5 | **SC-01, SC-04** |
+| **P6 공개 배포와 실사용** | Vercel 배포, env 등록, cron, Privy 웹훅 URL 등록과 실수신 확인(U-07, P1 에서 이관), 가짜 에이전트 레벨 3 게시·실행(생략, §13.2), 피클·Muse 실사용 테스트, 추천 확산 | SC-01 기록 완료, SC-04 1명 이상. 선택: `/poppy/tasks`·feedback(FR-INT-07), skill_index, MCP(FR-INT-09), 브라우저 결합(규격 §6) | P5 | **SC-01, SC-04** |
 
 FR-INT-07 의 tasks·feedback 은 구현량이 작아 P2 에 앞당겨도 된다. 우선순위가 Could 라서 표에서는 P6 에 두었다.
 
@@ -2070,21 +2073,25 @@ TEE 이전 전에 할 수 있고 외부에 아무것도 공개하지 않는 준�
 
 **P6 진행 (2026-12-22, 첫 시연 준비)**
 
-TEE 이전을 기다리지 않고 처음부터 TEE 인 새 Privy 앱으로 바꿔 운영을 열었다(§5.5). 남은 P6 항목(웹훅 실수신, 가짜 에이전트 레벨 3 게시, SC-04)은 아직이다. 지갑 내보내기(§5.6)와 탈퇴 때 signer 해제(§4.4)는 2026-12-23 에 실제로 확인했다.
+TEE 이전을 기다리지 않고 처음부터 TEE 인 새 Privy 앱으로 바꿔 운영을 열었다(§5.5). SC-01 과 SC-04 를 충족해(아래 표) P6 필수 항목은 끝났다(2026-12-23). 가짜 에이전트 레벨 3 은 뮤즈 실사용으로 대체해 생략한다(§13.2). 지갑 내보내기(§5.6)와 탈퇴 때 signer 해제(§4.4)는 2026-12-23 에 실제로 확인했다.
 
 | 항목 | 결과 |
 |---|---|
 | 새 Privy 앱 | 2026-12-22 생성, TEE. Google 로그인, 허용 도메인(운영·localhost), identity token 발급, Base Sepolia 대납을 켰다. `spike:privy setup` 으로 signer·관리 quorum·정책·스파이크 지갑을 새로 만들고 `inspect` 5개 검사 참, `allow` 대납 3건 Base Sepolia 확정(크레딧 $0). Vercel 운영 env 의 Privy 값 6개를 바꾸고 Redeploy 했다 |
 | 처음 앱 | 같은 날 지원팀이 TEE 로 이전했다(2026-12-23 확인). 운영은 새 앱을 유지한다(§5.5) |
 | 퀘스트 공개 | `config/quests.ts` 4종을 `active`, 시작 2026-12-22 00:00 KST 로 바꾸고 `quests:sync` 를 운영 DB 에 적용했다(05:56 UTC, 감사 `quest.updated` 4건) |
-| 릴리스 | v0.1.1(토큰 요청 요약 로그와 모든 OAuth 거절 사유 로그), v0.1.2(`GET /api/version`, 인가 코드 10분), v0.1.3(화면 하단 버전 표시, 웹의 추천 퀘스트 상태). 릴리스 스모크가 `/api/version` 의 version 이 태그와 같은지도 본다 |
+| 릴리스 | v0.1.1(토큰 요청 요약 로그와 모든 OAuth 거절 사유 로그), v0.1.2(`GET /api/version`, 인가 코드 10분), v0.1.3(화면 하단 버전 표시, 웹의 추천 퀘스트 상태), v0.1.4(옛 웹 세션 정리, 2026-12-23). 릴리스 스모크가 `/api/version` 의 version 이 태그와 같은지도 본다 |
 | 뮤즈 첫 연결 실패 | 뮤즈는 우리 동의 화면을 Chrome 으로 열고, 승인 뒤 자기 콜백에서 muse.ai 로그인을 요구한다. 그사이 60초짜리 인가 코드가 만료돼 토큰 요청이 `invalid_grant` 로 거절됐다(06:27, 승인 65초 뒤). 코드 유효시간을 10분으로 늘렸다(§3.5). 첫 시도(06:04)는 같은 원인으로 보이며 그때는 거절 로그가 없었다. 동의 화면에 옛 Privy 앱의 웹 세션이 남아 "지갑 준비가 끝나지 않았습니다" 가 뜬 것은 로그아웃 후 다시 로그인해 풀었다. 코드도 고쳤다(아래 "옛 웹 세션 정리") |
-| 뮤즈 연결 성공 (v0.1.2 뒤) | 06:49 승인 → 39초 뒤 코드 교환 → `mint-badge` 06:50:53, `mock-swap` 06:51:30 `confirmed`(각각 요청 후 약 6초). 이어 뮤즈 경유 새 가입 2건(추천 코드 포함)과 퀘스트 완료, 뮤즈의 토큰 폐기 1건(`agent_revoked`)이 정상 처리됐다. 뮤즈는 Poppy API 로 왔다(client `https://muse.ai/poppy/agent.json`, DPoP 없이 Bearer, client assertion 인증). SC-01 의 사람 개입 횟수·총 소요 시간은 별도로 적는다 |
+| 뮤즈 연결 성공 (v0.1.2 뒤) | 06:49 승인 → 39초 뒤 코드 교환 → `mint-badge` 06:50:53, `mock-swap` 06:51:30 `confirmed`(각각 요청 후 약 6초). 이어 뮤즈 경유 새 가입 2건(추천 코드 포함)과 퀘스트 완료, 뮤즈의 토큰 폐기 1건(`agent_revoked`)이 정상 처리됐다. 뮤즈는 Poppy API 로 왔다(client `https://muse.ai/poppy/agent.json`, DPoP 없이 Bearer, client assertion 인증). SC-01 기록은 아래 "SC-01 정식 기록" 행에 있다 |
 | 고친 웹 버그 | 친구 초대 퀘스트가 보상 뒤에도 웹에서 "참여 전" 으로 보였다. API `my_status` 만 추천 규칙을 알았고 웹 화면은 참여 행만 봤다. 둘이 같은 `statusesFor` 를 쓰게 했다 |
 | 지갑 내보내기 실제 확인 | 운영 웹의 설정 화면에서 Privy 내보내기가 동작함을 사용자가 확인했다(2026-12-23, FR-WAL-05) |
 | 탈퇴 때 signer 해제 실제 확인 | 운영에서 테스트 계정을 탈퇴시켜 지갑의 추가 서명자가 1개에서 0개로 바뀐 것을 Privy 조회로 확인했다(2026-12-23, §4.4) |
-| 옛 웹 세션 정리 (2026-12-23) | 웹 세션을 만든 Privy 앱에 묶었다(§4.2). 앱을 바꾸면 옛 세션은 저절로 로그아웃된다. DB 마이그레이션은 없다. 해시 방식이 바뀌므로 **이 코드를 처음 배포할 때 모든 웹 로그인이 한 번 풀린다**. 에이전트 연결(OAuth 토큰)은 영향이 없다. 운영 반영은 다음 배포 때다 |
-| 남은 일 | 웹훅(U-07). 레벨 3 게시. SC-01 정식 기록, SC-04 |
+| 옛 웹 세션 정리 (2026-12-23) | 웹 세션을 만든 Privy 앱에 묶었다(§4.2). 앱을 바꾸면 옛 세션은 저절로 로그아웃된다. DB 마이그레이션은 없다. 해시 방식이 바뀌어 **v0.1.4 배포 때 모든 웹 로그인이 한 번 풀렸다**. 에이전트 연결(OAuth 토큰)은 영향이 없다. 배포 뒤 웹 재로그인과 뮤즈 연결 유지를 사용자가 확인했다(2026-12-23) |
+| 웹훅 실수신 (U-07) | 완료 (2026-12-23). 웹에서 실행한 `mock-swap` 이 18:22:10 KST 에 확정되고 2초 뒤 이벤트를 받았다. `reference_id` 가 참여와 일치했다. 앞선 시도에서 이벤트가 오지 않은 것은 다른 Privy 프로젝트에 등록했기 때문이다 |
+| 가짜 에이전트 레벨 3 | 생략 (2026-12-23 결정, §13.2). 뮤즈가 운영에서 같은 경로를 거쳤다. 운영 DB 에서 뮤즈 연결 8건 중 6건에 refresh 회전, 2건에 에이전트의 토큰 폐기를 확인했다 |
+| **SC-01 정식 기록** | **통과** (2026-12-22 실행, 2026-12-23 기록, `quester-W2XQ`). 뮤즈에게 한 줄로 지시했고 Poppy API 로 왔다. 첫 접속 15:56:41(KST) → 가입 16:01:08 → `mint-badge` 16:01:40 `confirmed`([tx](https://sepolia.basescan.org/tx/0x752fd5afa57a06a896f7c542bddff06ce15b4f3cfaaa71d58bf7eff13674c31c)) → `mock-swap` 16:01:48 `confirmed` → 뮤즈가 포인트를 알려줌. 첫 접속부터 첫 퀘스트 확정까지 4분 59초이고, 그중 4분 27초가 가입 전 구간이다. 사람 개입은 로그인·동의 1회. 시각은 운영 DB 기록이고, 지시 문구·개입 횟수·포인트 안내는 사용자 확인이다. 지시한 시각은 기록이 없어 소요 시간에 넣지 못했다 |
+| **SC-04** | **충족** (2026-12-23 기록). 운영자가 아닌 다른 사람이 `quester-YX2M` 의 추천 코드로 뮤즈에서 가입했다: `quester-W2XQ`(2026-12-22 16:01 KST, 동의 화면 경로), `quester-4WJE`(16:02, API 경로). 둘 다 추천 보상까지 지급됐다. 가입·보상은 운영 DB 기록이고, 다른 사람의 계정이라는 것은 사용자 확인이다 |
+| 남은 일 | P6 필수 항목은 없다. 선택 항목은 위 단계 표의 P6 행 |
 ---
 
 ## 16. 원문 대조, 미확인 사항, 질문
@@ -2142,15 +2149,15 @@ TEE 이전을 기다리지 않고 처음부터 TEE 인 새 Privy 앱으로 바�
 | U-02 | 정책의 `value` 비교 형식(hex/10진)과 값 누락 시 동작, 주소 대소문자 처리 | P1 | **확인 (2026-12-20)**: `value` 조건은 효력이 없다(§5.3). 대안을 적용했다: value 0 은 컨트랙트로 강제한다. value 생략 요청은 허용된다. 소문자 `to` 는 Privy 가 체크섬으로 정규화해 허용한다 |
 | U-03 | 7702 스폰서 실행에서 대상 컨트랙트의 `msg.sender` 가 사용자 EOA 인지 | P1 | **확인 (2026-12-20)**: 사용자 EOA 다 (`BadgeMinted.to`, `Swap.user` = 지갑 주소) |
 | U-04 | tx 해시를 얻는 시점, 번들 receipt 안의 `UserOperationEvent`, EntryPoint 버전·주소 | P1 | **확인 (2026-12-20)**: 제출 응답의 `hash` 는 빈 문자열이고 `transaction_id`·`user_operation_hash` 가 온다. `transactions().get` 이 수 초 안에 `confirmed` 와 `transaction_hash` 를 준다. EntryPoint v0.7 `0x0000000071727De22E5E9d8BAf0edAc6f37da032`. `paymaster` 는 0 주소, `actualGasCost` 는 0 이라 가스 비용은 `actualGasUsed × effectiveGasPrice` 로 잰다 (§6.6) |
-| U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인. **대부분 확인 (2026-12-22)**: TEE 는 처음 앱을 지원 요청으로 이전했고(2026-12-22), 운영은 처음부터 TEE 인 새 앱을 쓴다(§5.5). 새 앱에서 signer·정책(`inspect` 5개 참)과 Base Sepolia 대납(`allow` 3건 확정, 크레딧 $0)이 동작했다. 지원팀은 session signer·정책·Base Sepolia 대납을 쓸 수 있다고 답했다. 남은 것: MAU 범위, 웹훅(U-07) | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
+| U-05 | Privy 무료 단계의 MAU·signer·정책·웹훅·TEE 실행 제공 범위 | Privy 대시보드·가격 페이지 확인. **대부분 확인 (2026-12-22)**: TEE 는 처음 앱을 지원 요청으로 이전했고(2026-12-22), 운영은 처음부터 TEE 인 새 앱을 쓴다(§5.5). 새 앱에서 signer·정책(`inspect` 5개 참)과 Base Sepolia 대납(`allow` 3건 확정, 크레딧 $0)이 동작했다. 지원팀은 session signer·정책·Base Sepolia 대납을 쓸 수 있다고 답했다. 남은 것: MAU 범위 | 막히면 (a) 유료 최소 플랜 검토, (b) Web3Auth 웹 SDK + MetaMask Smart Accounts Kit delegation(caveat 로 허용 목록, Pimlico 페이마스터)으로 전환. (b) 는 P4 일정이 늘어난다 |
 | U-06 | Privy idempotency key 보관 기간 | P1 | **확인 (2026-12-20)**: 보관 기간은 문서에 없고, 1분 뒤 같은 키 재전송은 같은 거래를 재생했다(거래 확정 후에도). 대신 `reference_id` 가 앱 안에서 고유하게 강제돼서 보관 기간과 상관없이 시도당 한 번 실행이 보장된다. 같은 키에 다른 본문은 400, 거부된 요청은 reference 를 차지하지 않는다, `GET /v1/transactions?reference_id=` 는 제출 직후부터 조회된다. 이에 따라 `reference_id = {participation.id}:{attempt}` 로 바꿨다 (§6.4). 장기 보관 여부는 `pnpm spike:privy idem-recheck` 로 하루 뒤 다시 볼 수 있다(참고용) |
-| U-07 | 무료 단계 웹훅 제공과 svix 헤더 형식 | P6 (P1 에서 이관) | 웹훅 없이 대기·지연 확인·cron 세 경로로 운영하고 GitHub Actions 10분 스케줄을 기본으로 켠다 |
+| U-07 | 무료 단계 웹훅 제공과 svix 헤더 형식. **확인 (2026-12-23)**: 운영 앱에서 등록과 실수신이 됐다. svix 서명 검증을 통과했고 `reference_id` 는 본문 최상위에 있다. 대납 거래도 `transaction.confirmed` 로 온다. Privy 문서는 production 환경의 웹훅에 Enterprise 플랜이 필요하다고 적으므로, 끊기면 오른쪽 대안으로 돌아간다 | P6 (P1 에서 이관) | 웹훅 없이 대기·지연 확인·cron 세 경로로 운영하고 GitHub Actions 10분 스케줄을 기본으로 켠다 |
 | U-08 | 지갑 조회 응답에서 signer 별 정책 ID 필드 이름 | P1 | **확인 (2026-12-20)**: `additional_signers[].override_policy_ids` (지갑 기본 정책은 `policy_ids`) |
 | U-09 | Privy 신원 토큰의 `linked_accounts` 에 Google 이메일·subject 가 들어 있는지 | P3 | 서버에서 Privy 사용자 API 로 조회 |
 | U-10 | Privy 사용자 삭제 후(지갑 soft delete) 우리 signer 가 그 지갑으로 서명할 수 있는지 | P1 | 탈퇴는 signer 제거 확인 후에만 진행하므로 영향은 제거에 실패한 예외 경우뿐. 그 경우 실행기는 `accounts` 행이 없어 호출 자체가 불가 |
 | U-11 | Agent Skills discovery 0.2.0 제안서 원문 | P6 착수 시 | skill_index 생략 (규격 §9.4 "a Company does not need to publish skills") |
 | U-12 | Neon 무료 플랜 한도(저장 용량, 컴퓨트 시간, 연결 수) | 가입 시 확인 | Supabase 무료 플랜으로 교체 (드라이버만 바뀜) |
-| U-13 | 피클·Muse 가 Poppy API 와 브라우저 조작 중 어느 경로로 오는지 (A-01) | P6 실사용 | 브라우저 경로면 §8.5 로 대응. Poppy 경로 지원이 늦으면 SC-01 은 브라우저 경로로 먼저 검증하고 SC-02 로 Poppy 경로를 보증 |
+| U-13 | 피클·Muse 가 Poppy API 와 브라우저 조작 중 어느 경로로 오는지 (A-01) | P6 실사용 | **확인 (2026-12-23)**: Muse 는 Poppy API 로 온다(§15 "SC-01 정식 기록"). 피클은 Poppy 를 지원하지 않는다. 확인 전 계획: 브라우저 경로면 §8.5 로 대응. Poppy 경로 지원이 늦으면 SC-01 은 브라우저 경로로 먼저 검증하고 SC-02 로 Poppy 경로를 보증 |
 | U-14 | Web3Auth/Smart Accounts Kit 의 delegation 세부(Base Sepolia 지원, caveat 종류, 해제 비용) | Privy 가 막힐 때만 | §5.1 대안 경로의 상세 설계를 새로 쓴다 |
 | U-15 | RFC 10027 (BCP 247) §2 세부 권고 | P3 착수 시 원문 확인 | 현재는 가이드 수준(짧은 수명, 동의 화면 경고, 한도)으로 반영 |
 | U-16 | `RateLimit`·`RateLimit-Policy` 헤더 초안 버전 | P2 | **확인 (2026-12-20)**: draft-ietf-httpapi-ratelimit-headers-12 형식으로 구현 (§3.6) |

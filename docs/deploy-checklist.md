@@ -137,7 +137,7 @@ Privy 값 6개(`NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_ID`, `PRIVY_APP_SECRET`, `
 
 8. [x] 첫 릴리스: `main` 이 push 된 상태에서 `git tag -a v0.1.0 -m "..." && git push origin v0.1.0` (2026-12-21, `c2331bf`, TEE 이전 전이라 퀘스트는 모두 `draft`).
 9. [x] Actions 의 `release` 실행이 성공한다. Step summary 에 배포 URL 과 `poppy.json ok` 가 있다. v0.1.2 부터는 `version ok` 도 있다(`/api/version` 의 version 이 태그와 같아야 통과).
-   - 이후 릴리스(2026-12-22): v0.1.1 `b803c46`(OAuth 로그 보강), v0.1.2 `7b0bdbd`(버전 확인, 인가 코드 10분), v0.1.3 `274dbf5`(하단 버전 표시, 웹 추천 퀘스트 상태).
+   - 이후 릴리스(2026-12-22): v0.1.1 `b803c46`(OAuth 로그 보강), v0.1.2 `7b0bdbd`(버전 확인, 인가 코드 10분), v0.1.3 `274dbf5`(하단 버전 표시, 웹 추천 퀘스트 상태). 2026-12-23: v0.1.4 `cbd905c`(Privy 앱을 바꾸면 옛 웹 세션 종료). 배포 뒤 웹 재로그인과 뮤즈 연결 유지를 사용자가 확인했다.
    - 운영 버전 확인: `curl -s https://<domain>/api/version` 또는 화면 하단의 버전 링크. 태그 워크플로를 거치지 않은 배포(대시보드 Redeploy 등)는 `dev` 로 나온다.
    - 스모크 체크는 DB 를 쓰지 않는 `poppy.json` 만 본다. DB 연결은 아래 `/api/v1/quests` 200 으로 따로 확인한다.
 10. [x] Vercel 의 빌드 로그와 함수 로그에 `Invalid environment` 가 없다. 함수 로그에 DB 오류도 없다.
@@ -151,14 +151,16 @@ Privy 값 6개(`NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_ID`, `PRIVY_APP_SECRET`, `
   - 헤더 없이 같은 요청: 401
 - [x] `pnpm quests:sync --dry-run` 으로 운영 DB 의 퀘스트 상태를 본다. 첫 배포 때는 4종 모두 `draft` 였다. 공개는 7절 1.
 
-### 가짜 에이전트 레벨 3, 로그인 없는 부분
+### 가짜 에이전트 레벨 3, 로그인 없는 부분 (생략)
 
-1. [ ] `pnpm fake-agent:keys --client-id https://<account>.github.io/aq-fake-agent/agent.json`
+2026-12-23 에 생략하기로 했다. 뮤즈 실사용으로 대체했다(설계서 §13.2). 아래 절차는 인증·토큰 코드를 크게 바꿨거나 에이전트 연결 오류의 원인을 가려야 할 때 쓴다.
+
+1. `pnpm fake-agent:keys --client-id https://<account>.github.io/aq-fake-agent/agent.json`
    - 개인 키는 `.env.fake-agent` 에 저장된다(git 제외, 권한 0600). 공개 파일은 `test/fake-agent/.pages/` 에 생긴다.
    - 키를 다시 만들 때는 `--force` 를 붙이고 공개 파일을 다시 게시한다. 공개 파일만 다시 쓸 때는 `--public-only` 다.
-2. [ ] GitHub 에 공개 저장소 `aq-fake-agent` 를 만든다. `.pages/` 의 `agent.json`, `jwks.json`, `.nojekyll` 을 루트에 올리고 Pages 를 켠다.
-3. [ ] `curl -s https://<account>.github.io/aq-fake-agent/agent.json` 과 같은 경로의 `jwks.json` 이 둘 다 200 이다.
-4. [ ] `pnpm fake-agent:live --origin https://<domain> --signed-out` 를 실행한다. 이 머신에서는 `NODE_EXTRA_CA_CERTS` 를 먼저 설정한다.
+2. GitHub 에 공개 저장소 `aq-fake-agent` 를 만든다. `.pages/` 의 `agent.json`, `jwks.json`, `.nojekyll` 을 루트에 올리고 Pages 를 켠다.
+3. `curl -s https://<account>.github.io/aq-fake-agent/agent.json` 과 같은 경로의 `jwks.json` 이 둘 다 200 이다.
+4. `pnpm fake-agent:live --origin https://<domain> --signed-out` 를 실행한다. 이 머신에서는 `NODE_EXTRA_CA_CERTS` 를 먼저 설정한다.
    - 이 실행은 다음을 확인한다:
      - 발견 문서와 인가 서버 메타데이터
      - OpenAPI
@@ -168,10 +170,10 @@ Privy 값 6개(`NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_ID`, `PRIVY_APP_SECRET`, `
 
 ## 6. Privy 웹훅 실수신 (U-07)
 
-1. [ ] Privy 대시보드 Webhooks 에 URL `https://<domain>/api/webhooks/privy` 를 등록한다. 받을 이벤트는 `transaction.confirmed`, `transaction.failed`, `transaction.execution_reverted` 다.
-2. [ ] 발급된 서명 비밀값을 Vercel `PRIVY_WEBHOOK_SECRET` 에 넣고 최신 운영 배포를 Redeploy 한다.
-3. [ ] 신호 확인: 스파이크 지갑으로 대납 거래를 보낸다(`pnpm spike:privy allow`, 허용 케이스 3건). **Base Sepolia 거래가 실제로 나가므로 실행 전에 확인을 받는다.**
-4. [ ] Privy 대시보드의 전송 기록이 200 이면 통과다. 서명 검증에 실패하면 401 과 함께 함수 로그에 `webhook rejected` 가 남는다. 이 거래는 참여와 연결돼 있지 않아 본문이 `ignored` 로 끝나는 것이 정상이다. 참여와 연결된 수신은 7절의 레벨 3 실행에서 함께 확인한다 (`webhook_events` 행).
+1. [x] **운영 앱**(App ID 가 Vercel `PRIVY_APP_ID` 와 같은 앱)의 Privy 대시보드 Configuration > Webhooks 에 URL `https://<domain>/api/webhooks/privy` 를 등록한다. 받을 이벤트는 `transaction.confirmed`, `transaction.failed`, `transaction.execution_reverted` 다. 다른 Privy 프로젝트에 등록하면 시험 이벤트는 200 으로 오지만 실제 거래 이벤트는 오지 않는다(2026-12-23 에 겪음).
+2. [x] 발급된 서명 비밀값을 Vercel `PRIVY_WEBHOOK_SECRET` 에 넣는다. 웹훅마다 값이 다르다. 적용은 Vercel 의 Redeploy 가 아니라 **마지막 `v*` 태그의 release 워크플로 재실행**(`gh run rerun <run id>`)으로 한다. Redeploy 하면 배포 때 넣는 버전 정보가 빠져 `/api/version` 이 `dev` 가 된다.
+3. [x] 신호 확인: 대시보드의 Test webhook 이 200 인지 보고, 웹에서 퀘스트를 하나 실행한다(실제로는 이렇게 확인했다). 또는 스파이크 지갑으로 대납 거래를 보낸다(`pnpm spike:privy allow`, 허용 케이스 3건). **Base Sepolia 거래가 실제로 나가므로 실행 전에 확인을 받는다.**
+4. [x] **통과 (2026-12-23)**: `mock-swap` 확정 2초 뒤 `transaction.confirmed` 를 받았고, 본문 최상위 `reference_id` 가 참여 ID:attempt 와 같았다. Privy 대시보드의 전송 기록이 200 이면 통과다. 서명 검증에 실패하면 401 과 함께 함수 로그에 `webhook rejected` 가 남는다. 스파이크 거래는 참여와 연결돼 있지 않아 본문이 `ignored` 로 끝나는 것이 정상이다. 참여와 연결된 수신은 `webhook_events` 행으로 확인한다.
 5. [ ] (실수신이 안 될 때만) GitHub Actions 로 10분마다 `/api/cron/reconcile` 을 부르는 워크플로를 추가한다(U-07 대안). `CRON_SECRET` 은 `production` 환경 Secrets 에 넣는다.
 
 ## 7. TEE 이후
@@ -181,26 +183,27 @@ Privy 값 6개(`NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_ID`, `PRIVY_APP_SECRET`, `
    - 공개 전에 가입한 계정은 가입 보상이 없다(가입 퀘스트는 가입 순간에만 처리된다). 필요하면 `points:adjust` 로 준다.
    - `pnpm quests:sync --dry-run` 으로 확인한 뒤 `pnpm quests:sync`.
    - 변경 내용은 커밋하고 push 한다. 퀘스트 상태는 DB 기준이라 릴리스 없이도 바로 반영된다. 설정 파일은 다음 릴리스에 함께 나간다.
-2. [ ] 레벨 3 전체: `pnpm fake-agent:live --origin https://<domain>`
+2. (생략, 2026-12-23) 레벨 3 전체. 필요할 때만 5절의 게시 절차를 먼저 하고 실행한다: `pnpm fake-agent:live --origin https://<domain>`
    - 브라우저에서 Google 로그인과 동의를 한 번 한다.
    - 퀘스트 참여 전에 거래 확인 질문이 나온다.
    - 진행 순서: `mint-badge` 대납 실행 → `confirmed` → 포인트 확인 → refresh → 폐기 후 `invalid_token`.
-   - 결과(걸린 시간, tx 링크)를 설계서 §15 P6 진행 상황에 적는다. 이것이 SC-02 레벨 3 이다.
+   - 결과(걸린 시간, tx 링크)를 설계서 §15 P6 진행 상황에 적는다.
    - 같은 Google 계정으로 다시 돌리면 참여는 건너뛴다(`already_confirmed`). 다른 퀘스트는 `--quest <id>` 로 고른다.
 3. [x] P5 에서 미룬 실제 확인. 결과는 설계서 §5.5 와 U-05 에 적는다.
    - [x] 웹에서 지갑 내보내기: 설정 화면의 내보내기가 실제 Privy 에서 동작함을 사용자가 확인했다(2026-12-23).
    - [x] 탈퇴할 때 signer 해제: 테스트 계정을 운영 웹에서 탈퇴시키고 Privy 에서 지갑을 다시 읽어 서명자가 1개 → 0개임을 확인했다(2026-12-23, 설계서 §4.4).
-4. [ ] SC-01: 피클 또는 Muse 에게 "agent-quest 가입해서 퀘스트 해줘" 를 한 줄로 지시한다. 다음을 기록한다(§13.4).
+4. [x] **통과 (2026-12-23 기록)** SC-01: 피클 또는 Muse 에게 "agent-quest 가입해서 퀘스트 해줘" 를 한 줄로 지시한다. 다음을 기록한다(§13.4).
    - 지금까지 (2026-12-22): 피클은 Poppy 를 지원하지 않는다. 커스텀 MCP 등록도 안 되지만 인증 없는 공개 MCP 의 조회 도구는 직접 호출한다(요구사항 v2 초안 A2-07, 2026-12-23). 뮤즈는 Poppy API 로 연결된다.
      - 뮤즈는 동의 화면을 Chrome 으로 열고, 승인 뒤 자기 콜백에서 muse.ai 로그인을 요구할 수 있다. Chrome 에 muse.ai 로그인을 미리 해 두면 이 단계가 없다(우리 쪽에서 바꿀 수 없음).
      - 인가 코드가 60초일 때는 이 로그인 동안 코드가 만료돼 실패했다. v0.1.2 에서 10분으로 늘린 뒤 성공했다: 승인 → 39초 뒤 코드 교환 → `mint-badge`·`mock-swap` 각각 약 6초 만에 `confirmed`.
      - 진단: 함수 로그의 `[oauth] token request`(요청 요약)와 `[oauth] request refused`(거절 사유). 성공 여부는 DB `oauth_codes.used_at`, `oauth_access_tokens`, `participations.client_id` 로 본다.
-   - 남은 것: 한 줄 지시부터 포인트까지의 사람 개입 횟수와 총 소요 시간을 정식으로 기록한다.
-   - 에이전트가 온 경로: Poppy API 인가 브라우저 조작인가 (U-13, A-01)
-   - 사람이 개입한 횟수
-   - 걸린 시간
-   - 결과: 가입 → 퀘스트 1개 `confirmed` → 포인트
-5. [ ] SC-04: 추천 프롬프트를 한 명 이상에게 공유하고, 그 사람이 가입했는지 확인한다(`pnpm ops:report`).
+   - 결과: 뮤즈, Poppy API 경로, 사람 개입은 로그인·동의 1회, 첫 접속부터 첫 퀘스트 확정까지 약 5분. 자세한 기록은 설계서 §15 "SC-01 정식 기록".
+   - 다시 잴 때 기록할 것:
+     - 에이전트가 온 경로: Poppy API 인가 브라우저 조작인가 (U-13, A-01)
+     - 사람이 개입한 횟수
+     - 지시한 시각과 걸린 시간
+     - 결과: 가입 → 퀘스트 1개 `confirmed` → 포인트
+5. [x] **충족 (2026-12-23 기록)** SC-04: 추천 프롬프트를 한 명 이상에게 공유하고, 그 사람이 가입했는지 확인한다(`pnpm ops:report`). 다른 사람 2명이 추천 코드로 뮤즈에서 가입했다(설계서 §15).
 
 ## 8. 지켜볼 것과 되돌리기
 
